@@ -195,6 +195,7 @@ class FloatingColorPicker(
             OverlayService.WIDGET_PLAY -> R.drawable.ic_play
             OverlayService.WIDGET_TABS -> R.drawable.ic_close_tab
             OverlayService.WIDGET_MACROS -> R.drawable.ic_macro
+            OverlayService.WIDGET_SNIPPETS -> R.drawable.ic_snippets
             else -> R.drawable.ic_rotate
         })
         view.setPadding(dp(14), dp(14), dp(14), dp(14))

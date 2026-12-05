@@ -1,17 +1,22 @@
 package com.floatplay.overlay
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -24,10 +29,15 @@ import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.roundToInt
 
-internal class MacroOverlay(private val context: Context) {
+internal class MacroOverlay(
+    private val context: Context,
+    private val tool: String,
+    private val onDockChanged: () -> Unit = {},
+) {
     private val manager = context.getSystemService(WindowManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
-    private val prefs = context.getSharedPreferences("macro_overlay", Context.MODE_PRIVATE)
+    private val isSnippets = tool == OverlayService.WIDGET_SNIPPETS
+    private val prefs = context.getSharedPreferences(if (isSnippets) "snippets_overlay" else "macro_overlay", Context.MODE_PRIVATE)
     private var dock: View? = null
     private var pointer: Button? = null
     private var outline: Outline? = null
@@ -35,7 +45,9 @@ internal class MacroOverlay(private val context: Context) {
     private var capture: View? = null
     private val markers = mutableListOf<View>()
     private var pendingChoice: Runnable? = null
-    private val accent get() = ToolSettings.color(context, OverlayService.WIDGET_MACROS)
+    private val wheel = SnippetWheel(context, manager)
+    private var snap: ValueAnimator? = null
+    private val accent get() = ToolSettings.color(context, tool)
     private val accentText get() = if (Color.luminance(accent) > 0.48f) 0xFF10151C.toInt() else Color.WHITE
     private val screen get() = manager.currentWindowMetrics.bounds
     private val safe get() = Rect(screen).apply {
@@ -48,11 +60,11 @@ internal class MacroOverlay(private val context: Context) {
     }
 
     fun bubble(open: () -> Unit, hideAll: () -> Unit) {
-        val size = dp(ToolSettings.size(context, OverlayService.WIDGET_MACROS))
+        val size = dp(ToolSettings.size(context, tool))
         val params = dockParams(size, size)
         val button = Button(context).apply {
-            text = "●▶"
-            contentDescription = "Open Macros"
+            text = if (isSnippets) "Aa" else "●▶"
+            contentDescription = context.getString(if (isSnippets) R.string.macro_service_open_snippets else R.string.macro_service_open_macros)
             textSize = 17f
             isAllCaps = false
             setTextColor(accentText)
@@ -62,7 +74,120 @@ internal class MacroOverlay(private val context: Context) {
             setOnLongClickListener { hideAll(); true }
         }
         drag(button, button, params, longClick = true, moved = { saveDock(params) })
+        excludeEdgeGestures(button)
         showDock(button, params)
+    }
+
+    /**
+     * Minimal Snippets bubble: drag to move (snaps to the nearest side edge), hold and slide to a
+     * spoke to insert it, or tap to show the spokes and tap one.
+     */
+    fun snippetBubble(spokes: () -> List<SnippetWheel.Spoke>) {
+        val size = dp(ToolSettings.size(context, tool))
+        val params = dockParams(size, size)
+        val button = Button(context).apply {
+            text = "Aa"
+            contentDescription = context.getString(R.string.macro_service_open_snippets)
+            textSize = 14f
+            isAllCaps = false
+            setTextColor(accentText)
+            setPadding(0, 0, 0, 0)
+            background = background(accent, size.toFloat() / 2)
+            alpha = IDLE_ALPHA
+        }
+        fun center(): PointF {
+            val xy = IntArray(2).also(button::getLocationOnScreen)
+            return PointF(xy[0] + button.width / 2f, xy[1] + button.height / 2f)
+        }
+        fun open(sticky: Boolean) = wheel.show(center(), safe, spokes(), accent, accentText, sticky)
+        button.setOnClickListener { open(sticky = true) }
+        button.setOnLongClickListener { open(sticky = true); true }
+
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        var dragged = false
+        var held = false
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        val hold = Runnable {
+            held = true
+            button.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            open(sticky = false)
+        }
+        button.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    dragged = false
+                    held = false
+                    snap?.cancel()
+                    view.alpha = 1f
+                    view.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (held) wheel.track(event.rawX, event.rawY)
+                    else if (dragged || dx * dx + dy * dy > slop * slop) {
+                        dragged = true
+                        view.removeCallbacks(hold)
+                        params.x = startX + dx.roundToInt()
+                        params.y = startY + dy.roundToInt()
+                        clamp(params, view)
+                        manager.updateViewLayout(view, params)
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    view.removeCallbacks(hold)
+                    view.alpha = IDLE_ALPHA
+                    when {
+                        held -> wheel.release(event.rawX, event.rawY)
+                        dragged -> snapToEdge(view, params)
+                        else -> view.performClick()
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    view.removeCallbacks(hold)
+                    view.alpha = IDLE_ALPHA
+                    if (held) wheel.dismiss()
+                }
+            }
+            true
+        }
+        excludeEdgeGestures(button)
+        showDock(button, params)
+    }
+
+    // An edge-docked bubble sits in the system back-gesture zone; without this, dragging or
+    // holding and sliding inward from it triggers Back and cancels the touch.
+    private fun excludeEdgeGestures(view: View) {
+        view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height))
+        }
+    }
+
+    private fun snapToEdge(view: View, params: WindowManager.LayoutParams) {
+        val area = safe
+        val target = if (params.x + view.width / 2 > area.centerX()) area.right - view.width else area.left
+        snap?.cancel()
+        snap = ValueAnimator.ofInt(params.x, target).apply {
+            duration = 160
+            addUpdateListener {
+                if (dock !== view) return@addUpdateListener cancel()
+                params.x = it.animatedValue as Int
+                manager.updateViewLayout(view, params)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (dock === view) saveDock(params)
+                }
+            })
+            start()
+        }
     }
 
     fun panel(
@@ -89,7 +214,10 @@ internal class MacroOverlay(private val context: Context) {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
-        if (close != null) header.addView(button(Control("×", "Collapse Macros", run = close)), LinearLayout.LayoutParams(dp(48), dp(48)))
+        if (close != null) {
+            val description = context.getString(if (isSnippets) R.string.macro_service_close_snippets else R.string.macro_service_close_macros)
+            header.addView(button(Control("×", description, run = close)), LinearLayout.LayoutParams(dp(48), dp(48)))
+        }
         host.addView(header)
         if (!description.isNullOrBlank()) host.addView(TextView(context).apply {
             text = description
@@ -245,49 +373,6 @@ internal class MacroOverlay(private val context: Context) {
         }
     }
 
-    fun editSnippet(snippet: MacroSnippet?, save: (MacroSnippet) -> Unit, delete: () -> Unit) {
-        val name = EditText(context).apply {
-            hint = "Snippet name"
-            isSingleLine = true
-            setText(snippet?.name.orEmpty())
-        }
-        val text = EditText(context).apply {
-            hint = "Text to insert"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            minLines = 3
-            maxLines = 7
-            gravity = Gravity.TOP or Gravity.START
-            setText(snippet?.text.orEmpty())
-        }
-        val fields = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), 0, dp(24), 0)
-            addView(name, LinearLayout.LayoutParams(-1, -2))
-            addView(text, LinearLayout.LayoutParams(-1, -2))
-        }
-        val builder = AlertDialog.Builder(context)
-            .setTitle(if (snippet == null) "Add snippet" else "Edit snippet")
-            .setView(fields).setNegativeButton("Cancel", null).setPositiveButton("Save", null)
-        if (snippet != null) builder.setNeutralButton("Delete") { window, _ ->
-            window.dismiss()
-            choose("Delete ${snippet.name}?", listOf("Delete snippet")) { delete() }
-        }
-        val entry = builder.create()
-        showDialog(entry)
-        entry.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val label = name.text.toString().trim()
-            val body = text.text.toString()
-            when {
-                label.isEmpty() || label.length > 64 -> name.error = "Enter 1–64 characters"
-                body.isBlank() -> text.error = "Enter text to insert"
-                else -> {
-                    entry.dismiss()
-                    save(MacroSnippet(label, body))
-                }
-            }
-        }
-    }
-
     fun review(title: String, lines: List<String>, action: String, confirm: () -> Unit) {
         val list = TextView(context).apply {
             text = lines.joinToString("\n\n")
@@ -362,6 +447,9 @@ internal class MacroOverlay(private val context: Context) {
     }
 
     fun clear() {
+        snap?.cancel()
+        snap = null
+        wheel.dismiss()
         pendingChoice?.let(handler::removeCallbacks)
         pendingChoice = null
         dialog?.dismiss()
@@ -409,23 +497,26 @@ internal class MacroOverlay(private val context: Context) {
             if (dock === view) {
                 clamp(params, view)
                 manager.updateViewLayout(view, params)
+                view.post { if (dock === view) onDockChanged() }
             }
         }
     }
 
     private fun dockParams(width: Int, height: Int): WindowManager.LayoutParams {
         val area = safe
-        val defaultX = area.right - dp(12)
+        val defaultX = if (isSnippets) area.left + dp(12) else area.right - dp(12)
+        val defaultY = area.top + area.height() * (if (isSnippets) 2 else 1) / 3
         val edge = prefs.getInt("center_x", defaultX)
         val x = if (edge > area.centerX()) edge - width + dp(24) else edge - dp(24)
         return params(width, height, x.coerceIn(area.left, (area.right - width).coerceAtLeast(area.left)),
-            prefs.getInt("y", area.top + area.height() / 3).coerceIn(area.top, area.bottom - dp(48)), true)
+            prefs.getInt("y", defaultY).coerceIn(area.top, (area.bottom - dp(48)).coerceAtLeast(area.top)), true)
     }
 
     private fun saveDock(params: WindowManager.LayoutParams) {
         val edge = if (params.x + params.width / 2 > safe.centerX()) params.x + params.width - dp(24)
             else params.x + dp(24)
         prefs.edit().putInt("center_x", edge).putInt("y", params.y).apply()
+        dock?.post { onDockChanged() }
     }
 
     private fun params(width: Int, height: Int, x: Int, y: Int, touchable: Boolean) =
@@ -530,6 +621,10 @@ internal class MacroOverlay(private val context: Context) {
                 canvas.drawCircle((x - location[0]).toFloat(), (y - location[1]).toFloat(), 8f, inner)
             }
         }
+    }
+
+    companion object {
+        private const val IDLE_ALPHA = 0.55f
     }
 
     data class Control(

@@ -3,13 +3,14 @@ package com.floatplay.overlay
 import android.content.Context
 
 object ToolSettings {
-    const val MAX_TAPS = 6
+    const val MAX_TAPS = 8
     const val TAP_WINDOW_MS = 450L
     const val DEFAULT_COLOR = 0xFF167D8D.toInt()
 
     val tools = listOf(
         OverlayService.WIDGET_PLAY, OverlayService.WIDGET_ROTATE, OverlayService.WIDGET_BRIGHTNESS,
         OverlayService.WIDGET_TABS, OverlayService.WIDGET_PHOTOS, OverlayService.WIDGET_MACROS,
+        OverlayService.WIDGET_SNIPPETS,
     )
 
     fun taps(context: Context, tool: String): Int {
@@ -29,6 +30,7 @@ object ToolSettings {
                 taps(context, OverlayService.WIDGET_BRIGHTNESS), taps(context, OverlayService.WIDGET_TABS),
             ))
             OverlayService.WIDGET_MACROS -> 6
+            OverlayService.WIDGET_SNIPPETS -> 7
             else -> MAX_TAPS
         }
         return prefs.getInt("${tool}_taps", default).coerceIn(1, MAX_TAPS)
@@ -46,7 +48,11 @@ object ToolSettings {
     fun maxSize(tool: String) = if (tool == OverlayService.WIDGET_BRIGHTNESS) 160 else 96
 
     fun size(context: Context, tool: String): Int = prefs(context)
-        .getInt("${tool}_size", if (tool == OverlayService.WIDGET_BRIGHTNESS) 96 else 56)
+        .getInt("${tool}_size", when (tool) {
+            OverlayService.WIDGET_BRIGHTNESS -> 96
+            OverlayService.WIDGET_SNIPPETS -> 44
+            else -> 56
+        })
         .coerceIn(minSize(tool), maxSize(tool))
 
     fun color(context: Context, tool: String): Int = prefs(context)
@@ -57,6 +63,7 @@ object ToolSettings {
         OverlayService.WIDGET_ROTATE -> 0xFFFFC926.toInt()
         OverlayService.WIDGET_TABS -> 0xFF919191.toInt()
         OverlayService.WIDGET_PHOTOS -> 0xFF188038.toInt()
+        OverlayService.WIDGET_SNIPPETS -> 0xFF405ABA.toInt()
         else -> DEFAULT_COLOR
     }
 

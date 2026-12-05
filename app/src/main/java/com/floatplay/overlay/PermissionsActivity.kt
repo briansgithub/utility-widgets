@@ -79,7 +79,7 @@ class PermissionsActivity : Activity() {
             line(R.string.permission_playback, listenerEnabled()),
             line(R.string.permission_browser_tabs, TabControls.accessibilityEnabled(this)),
             line(R.string.permission_photo_crop, PhotosCropService.accessibilityEnabled(this)),
-            line(R.string.macros_widget_title, MacroAccessibilityService.accessibilityEnabled(this)),
+            line(R.string.macro_tools_permission, MacroAccessibilityService.accessibilityEnabled(this)),
             line(R.string.permission_notifications, getSystemService(NotificationManager::class.java).areNotificationsEnabled()),
         )
         if (Build.VERSION.SDK_INT >= 31) lines.add(line(R.string.permission_extra_dim, ExtraDim.available(this)))

@@ -58,7 +58,7 @@ class OverlayService : Service() {
                 Toast.makeText(this, R.string.tab_accessibility_needed, Toast.LENGTH_LONG).show()
             } else if (enabled && tool == WIDGET_PHOTOS && !PhotosCropService.accessibilityEnabled(this)) {
                 Toast.makeText(this, R.string.photos_accessibility_needed, Toast.LENGTH_LONG).show()
-            } else if (enabled && tool == WIDGET_MACROS && !MacroAccessibilityService.accessibilityEnabled(this)) {
+            } else if (enabled && usesMacroAccess(tool) && !MacroAccessibilityService.accessibilityEnabled(this)) {
                 Toast.makeText(this, R.string.macro_accessibility_needed, Toast.LENGTH_LONG).show()
             } else if (enabled && tool in listOf(WIDGET_ROTATE, WIDGET_BRIGHTNESS) && !Settings.System.canWrite(this)) {
                 Toast.makeText(this, R.string.rotation_permission_needed, Toast.LENGTH_LONG).show()
@@ -154,9 +154,10 @@ class OverlayService : Service() {
         }
         val tabsEnabled = prefs.getBoolean(KEY_TABS_ENABLED, false) && TabControls.accessibilityEnabled(this)
         val photosEnabled = prefs.getBoolean(KEY_PHOTOS_ENABLED, false) && PhotosCropService.accessibilityEnabled(this)
-        val macrosEnabled = prefs.getBoolean(KEY_MACROS_ENABLED, false) && MacroAccessibilityService.accessibilityEnabled(this)
+        val macroToolsEnabled = (prefs.getBoolean(KEY_MACROS_ENABLED, false) || prefs.getBoolean(KEY_SNIPPETS_ENABLED, false)) &&
+            MacroAccessibilityService.accessibilityEnabled(this)
         if (bubble == null && rotateBubble == null && brightnessBubble == null &&
-            !tabsEnabled && !photosEnabled && !macrosEnabled && tapCount == 0) stopSelf()
+            !tabsEnabled && !photosEnabled && !macroToolsEnabled && tapCount == 0) stopSelf()
     }
 
     override fun onDestroy() {
@@ -502,12 +503,14 @@ class OverlayService : Service() {
         const val WIDGET_TABS = "tabs"
         const val WIDGET_PHOTOS = "photos"
         const val WIDGET_MACROS = "macros"
+        const val WIDGET_SNIPPETS = "snippets"
         const val KEY_PLAY_ENABLED = "play_widget_enabled"
         const val KEY_ROTATE_ENABLED = "rotate_widget_enabled"
         const val KEY_BRIGHTNESS_ENABLED = "brightness_widget_enabled"
         const val KEY_TABS_ENABLED = "tabs_widget_enabled"
         const val KEY_PHOTOS_ENABLED = "photos_widget_enabled"
         const val KEY_MACROS_ENABLED = "macros_widget_enabled"
+        const val KEY_SNIPPETS_ENABLED = "snippets_widget_enabled"
         private const val KEY_X = "bubble_x"
         private const val KEY_Y = "bubble_y"
         private const val KEY_ROTATE_X = "rotate_bubble_x"
@@ -533,6 +536,8 @@ class OverlayService : Service() {
             editor.apply()
         }
 
+        fun usesMacroAccess(widget: String) = widget == WIDGET_MACROS || widget == WIDGET_SNIPPETS
+
         fun enabledKey(widget: String): String = when (widget) {
             WIDGET_PLAY -> KEY_PLAY_ENABLED
             WIDGET_ROTATE -> KEY_ROTATE_ENABLED
@@ -540,14 +545,13 @@ class OverlayService : Service() {
             WIDGET_TABS -> KEY_TABS_ENABLED
             WIDGET_PHOTOS -> KEY_PHOTOS_ENABLED
             WIDGET_MACROS -> KEY_MACROS_ENABLED
+            WIDGET_SNIPPETS -> KEY_SNIPPETS_ENABLED
             else -> error("Unknown widget: $widget")
         }
 
         fun anyWidgetEnabled(context: Context): Boolean {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            return prefs.getBoolean(KEY_PLAY_ENABLED, false) || prefs.getBoolean(KEY_ROTATE_ENABLED, false) ||
-                prefs.getBoolean(KEY_BRIGHTNESS_ENABLED, false) || prefs.getBoolean(KEY_TABS_ENABLED, false) ||
-                prefs.getBoolean(KEY_PHOTOS_ENABLED, false) || prefs.getBoolean(KEY_MACROS_ENABLED, false)
+            return ToolSettings.tools.any { prefs.getBoolean(enabledKey(it), false) }
         }
     }
 }

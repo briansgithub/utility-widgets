@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -94,37 +95,175 @@ class MacroRecorderDeviceTest {
     }
 
     @Test fun insertsSnippetIntoTheExistingPrompt() {
-        withFixture {
+        withFixture(macros = false, snippets = true) {
+            find("Open Snippets", overlayOnly = true)
+            assertEquals(null, visible("Open Macros", overlayOnly = true))
             click("Prompt field")
             if (!find("Prompt field", editable = true).isFocused) activate("Prompt field")
-            click("Open Macros")
-            click("Snippets")
+            click("Open Snippets")
             find("Prompt field", editable = true, focused = true)
             activate("Insert Phased plan")
             find("Draft Please develop the plan in a phased approach. When the plan is ready, we will proceed with phase 1")
-            click("Manage snippets")
-            click("Add snippet")
-            setText("Snippet name", "Fixture snippet")
-            setText("Text to insert", "First line\nSecond line")
-            activate("Save")
-            find("Insert Fixture snippet")
-            click("Manage snippets")
-            clickChoice("Fixture snippet")
-            setText("Fixture snippet", "Edited snippet")
-            activate("Save")
-            find("Insert Edited snippet")
-            click("Manage snippets")
-            clickChoice("Edited snippet")
-            activate("Delete")
-            clickChoice("Delete snippet")
-            find("Insert Phased plan")
-            val store = MacroStore(instrumentation.targetContext)
-            val deadline = SystemClock.uptimeMillis() + 3_000L
-            while (store.loadSnippets().any { it.name == "Edited snippet" } && SystemClock.uptimeMillis() < deadline) {
-                SystemClock.sleep(80)
-            }
-            assertTrue(store.loadSnippets().none { it.name == "Edited snippet" })
         }
+    }
+
+    @Test fun managesLabeledSnippetsInTheAppAndInsertsByLabel() {
+        withFixture(macros = false, snippets = false) {
+            val context = instrumentation.targetContext
+            val prefs = ToolSettings.prefs(context)
+            val store = MacroStore(context)
+            val label = "Outline"
+            val text = "First line\nSecond line"
+            shell("am start -W -n ${context.packageName}/.MainActivity")
+            scrollToSnippetSettings()
+            activate("Manage snippets")
+            find("Phased plan", inList = true)
+            activate("Add snippet")
+            setText("Short label", label)
+            setText("Text to insert", text)
+            activate("Save")
+            find(label, inList = true)
+            assertTrue(MacroSnippet(label, text) in store.loadSnippets())
+
+            activate("Done")
+            find("Float Tools")
+            assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+            find("Prompt field")
+            prefs.edit().putBoolean(OverlayService.KEY_SNIPPETS_ENABLED, true).apply()
+            click("Prompt field")
+            if (!find("Prompt field", editable = true).isFocused) activate("Prompt field")
+            activate("Open Snippets")
+            find(label, overlayOnly = true)
+            assertEquals(null, visible(text, overlayOnly = true))
+            activate("Insert $label")
+            find("Draft $text")
+            waitForHidden("Insert $label")
+
+            activate("Open Snippets")
+            activate("Manage snippets")
+            find(label, inList = true)
+            click(label)
+            find("Edit snippet")
+            setText("Short label", "Edited outline")
+            setText("Text to insert", "New outline body")
+            activate("Save")
+            find("Edited outline", inList = true)
+            activate("Done")
+            find("Prompt field")
+            activate("Open Snippets")
+            find("Insert Edited outline", overlayOnly = true)
+            assertEquals(null, visible("Insert $label", overlayOnly = true))
+
+            activate("Manage snippets")
+            find("Edited outline", inList = true)
+            click("Edited outline")
+            activate("Remove")
+            find("Remove “Edited outline”?")
+            activate("Remove")
+            waitForHidden("Edited outline")
+            activate("Done")
+            find("Prompt field")
+            activate("Open Snippets")
+            find("Insert Phased plan")
+            assertEquals(null, visible("Insert Edited outline", overlayOnly = true))
+            assertTrue(store.loadSnippets().none { it.name in listOf(label, "Edited outline") })
+        }
+    }
+
+    @Test fun holdAndSlideToASpokeInsertsIt() {
+        withFixture(macros = false, snippets = true) {
+            click("Prompt field")
+            if (!find("Prompt field", editable = true).isFocused) activate("Prompt field")
+            val bubble = bounds(find("Open Snippets", overlayOnly = true))
+            val x = bubble.exactCenterX()
+            val y = bubble.exactCenterY()
+            assertEquals(null, visible("Insert Phased plan", overlayOnly = true))
+            val time = SystemClock.uptimeMillis()
+            input(time, MotionEvent.ACTION_DOWN, x, y)
+            var upX = x
+            var upY = y
+            try {
+                SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 250L)
+                val spoke = bounds(find("Insert Phased plan", overlayOnly = true))
+                for (step in 1..8) {
+                    SystemClock.sleep(25)
+                    upX = x + (spoke.exactCenterX() - x) * step / 8
+                    upY = y + (spoke.exactCenterY() - y) * step / 8
+                    input(time, MotionEvent.ACTION_MOVE, upX, upY)
+                }
+            } finally {
+                input(time, MotionEvent.ACTION_UP, upX, upY)
+            }
+            find("Draft Please develop the plan in a phased approach. When the plan is ready, we will proceed with phase 1")
+            waitForHidden("Insert Phased plan")
+        }
+    }
+
+    @Test fun draggingTheSnippetsBubbleSnapsToAnEdgeWithoutOpeningSpokes() {
+        withFixture(macros = false, snippets = true) {
+            val width = instrumentation.targetContext.resources.displayMetrics.widthPixels
+            val start = bounds(find("Open Snippets", overlayOnly = true))
+            drag(start.exactCenterX(), start.exactCenterY(), width * 0.7f, start.exactCenterY() + 120f)
+            awaitBubble { it.right >= width - 2 }
+            assertEquals(null, visible("Insert Phased plan", overlayOnly = true))
+            val moved = bounds(find("Open Snippets", overlayOnly = true))
+            drag(moved.exactCenterX(), moved.exactCenterY(), width * 0.3f, moved.exactCenterY() - 120f)
+            awaitBubble { it.left <= 2 }
+            assertEquals(null, visible("Insert Phased plan", overlayOnly = true))
+        }
+    }
+
+    private fun awaitBubble(condition: (android.graphics.Rect) -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 3_000L
+        var last = bounds(find("Open Snippets", overlayOnly = true))
+        while (!condition(last) && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(80)
+            last = bounds(find("Open Snippets", overlayOnly = true))
+        }
+        assertTrue("Snippets bubble did not snap to the edge: $last", condition(last))
+    }
+
+    private fun scrollToSnippetSettings() {
+        find("Float Tools", overlayOnly = true)
+        repeat(8) {
+            if (visible("Manage snippets") != null) return
+            val settings = fixtureNodes().firstOrNull { it.className?.toString() == "android.widget.ScrollView" }
+                ?: throw AssertionError("No Float Tools settings list. Visible: " +
+                    fixtureNodes().flatMap(::labels).map(CharSequence::toString).toSet())
+            assertTrue(settings.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+            SystemClock.sleep(300L)
+        }
+        find("Manage snippets")
+    }
+
+    @Test fun showsAndHidesTheFloatingToolsIndependently() {
+        withFixture(snippets = true) {
+            val prefs = ToolSettings.prefs(instrumentation.targetContext)
+            find("Open Macros", overlayOnly = true)
+            find("Open Snippets", overlayOnly = true)
+            activate("Open Macros")
+            find("Record", overlayOnly = true)
+            assertEquals(null, visible("Snippets", overlayOnly = true))
+            activate("Open Snippets")
+            find("Insert Phased plan", overlayOnly = true)
+            prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, false).apply()
+            waitForHidden("Record")
+            find("Insert Phased plan", overlayOnly = true)
+
+            prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, true).apply()
+            find("Open Macros", overlayOnly = true)
+            prefs.edit().putBoolean(OverlayService.KEY_SNIPPETS_ENABLED, false).apply()
+            waitForHidden("Insert Phased plan")
+            find("Open Macros", overlayOnly = true)
+        }
+    }
+
+    private fun waitForHidden(label: String) {
+        val deadline = SystemClock.uptimeMillis() + 5_000L
+        while (visible(label, overlayOnly = true) != null && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(80L)
+        }
+        assertEquals(null, visible(label, overlayOnly = true))
     }
 
     @Test fun archivesOnlyTheReviewedRowsAcrossScrollPages() {
@@ -176,7 +315,13 @@ class MacroRecorderDeviceTest {
         throw AssertionError("The fixture did not reach the last page.")
     }
 
-    private fun withFixture(showThreadList: Boolean = false, nonFocusableMenu: Boolean = false, run: () -> Unit) {
+    private fun withFixture(
+        showThreadList: Boolean = false,
+        nonFocusableMenu: Boolean = false,
+        macros: Boolean = true,
+        snippets: Boolean = false,
+        run: () -> Unit,
+    ) {
         val context = instrumentation.targetContext
         automation.serviceInfo = automation.serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -190,9 +335,13 @@ class MacroRecorderDeviceTest {
             shell("settings put secure accessibility_enabled 1")
         }
         val prefs = ToolSettings.prefs(context)
-        val original = prefs.getBoolean(OverlayService.KEY_MACROS_ENABLED, false)
+        val originalMacros = prefs.getBoolean(OverlayService.KEY_MACROS_ENABLED, false)
+        val originalSnippets = prefs.getBoolean(OverlayService.KEY_SNIPPETS_ENABLED, false)
         try {
-            instrumentation.runOnMainSync { prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, false).apply() }
+            instrumentation.runOnMainSync {
+                prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, false)
+                    .putBoolean(OverlayService.KEY_SNIPPETS_ENABLED, false).apply()
+            }
             val fixture = "${instrumentation.context.packageName}/${MacroFixtureActivity::class.java.name}"
             shell("am start -W -n $fixture -f 0x10008000 --ez showThreadList $showThreadList " +
                 "--ez nonFocusableMenu $nonFocusableMenu")
@@ -202,10 +351,12 @@ class MacroRecorderDeviceTest {
                 SystemClock.sleep(100L)
             }
             assertTrue("Macro accessibility service did not bind", MacroAccessibilityService.accessibilityEnabled(context))
-            prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, true).apply()
+            prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, macros)
+                .putBoolean(OverlayService.KEY_SNIPPETS_ENABLED, snippets).apply()
             run()
         } finally {
-            prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, original).apply()
+            prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, originalMacros)
+                .putBoolean(OverlayService.KEY_SNIPPETS_ENABLED, originalSnippets).apply()
         }
     }
 
@@ -271,7 +422,8 @@ class MacroRecorderDeviceTest {
             (!overlayOnly || node.packageName?.toString() == instrumentation.targetContext.packageName) &&
                 (!inFixture || node.packageName?.toString() == instrumentation.context.packageName) &&
                 (!editable || node.isEditable) && (!focused || node.isFocused) &&
-                labels(node).any { it.toString() == label } &&
+                // Buttons default to all caps, so the exposed text can be "MANAGE SNIPPETS".
+                labels(node).any { it.toString().equals(label, ignoreCase = true) } &&
                 (!inList || generateSequence(node.parent) { it.parent }
                     .any { it.className?.toString() == "android.widget.ListView" })
         }

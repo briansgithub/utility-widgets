@@ -24,8 +24,10 @@ class MainActivity : Activity() {
     private lateinit var tabsSwitch: Switch
     private lateinit var photosSwitch: Switch
     private lateinit var macrosSwitch: Switch
+    private lateinit var snippetsSwitch: Switch
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == OverlayService.KEY_BRIGHTNESS_ENABLED || key == OverlayService.KEY_MACROS_ENABLED) refreshControls()
+        if (key == OverlayService.KEY_BRIGHTNESS_ENABLED || key == OverlayService.KEY_MACROS_ENABLED ||
+            key == OverlayService.KEY_SNIPPETS_ENABLED) refreshControls()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,6 +72,7 @@ class MainActivity : Activity() {
         tabsSwitch = addWidgetRow(root, R.string.tabs_widget_title, R.string.tabs_widget_description)
         photosSwitch = addWidgetRow(root, R.string.photos_widget_title, R.string.photos_widget_description)
         macrosSwitch = addWidgetRow(root, R.string.macros_widget_title, R.string.macros_widget_description)
+        snippetsSwitch = addWidgetRow(root, R.string.snippets_widget_title, R.string.snippets_widget_description)
         root.addView(Button(this).apply {
             text = getString(R.string.add_home_widget)
             setOnClickListener {
@@ -112,6 +115,7 @@ class MainActivity : Activity() {
         tabsSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_TABS, enabled) }
         photosSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_PHOTOS, enabled) }
         macrosSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_MACROS, enabled) }
+        snippetsSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_SNIPPETS, enabled) }
     }
 
     private fun addWidgetRow(root: LinearLayout, title: Int, description: Int): Switch {
@@ -141,7 +145,14 @@ class MainActivity : Activity() {
             R.string.brightness_widget_title -> OverlayService.WIDGET_BRIGHTNESS
             R.string.photos_widget_title -> OverlayService.WIDGET_PHOTOS
             R.string.macros_widget_title -> OverlayService.WIDGET_MACROS
+            R.string.snippets_widget_title -> OverlayService.WIDGET_SNIPPETS
             else -> OverlayService.WIDGET_TABS
+        }
+        if (tool == OverlayService.WIDGET_SNIPPETS) {
+            card.addView(Button(this).apply {
+                setText(R.string.snippets_manage)
+                setOnClickListener { startActivity(Intent(this@MainActivity, SnippetsActivity::class.java)) }
+            })
         }
         addSettings(card, tool)
         root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
@@ -275,12 +286,14 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences(OverlayService.PREFS, MODE_PRIVATE)
         val overlayReady = overlayAllowed()
         val rotateReady = Settings.System.canWrite(this)
+        val macroAccess = MacroAccessibilityService.accessibilityEnabled(this)
         playSwitch.setOnCheckedChangeListener(null)
         rotateSwitch.setOnCheckedChangeListener(null)
         brightnessSwitch.setOnCheckedChangeListener(null)
         tabsSwitch.setOnCheckedChangeListener(null)
         photosSwitch.setOnCheckedChangeListener(null)
         macrosSwitch.setOnCheckedChangeListener(null)
+        snippetsSwitch.setOnCheckedChangeListener(null)
         playSwitch.isChecked = overlayReady && prefs.getBoolean(OverlayService.KEY_PLAY_ENABLED, false)
         rotateSwitch.isChecked = overlayReady && rotateReady && prefs.getBoolean(OverlayService.KEY_ROTATE_ENABLED, false)
         playSwitch.isEnabled = overlayReady
@@ -291,15 +304,17 @@ class MainActivity : Activity() {
         tabsSwitch.isEnabled = overlayReady && TabControls.accessibilityEnabled(this)
         photosSwitch.isChecked = prefs.getBoolean(OverlayService.KEY_PHOTOS_ENABLED, false)
         photosSwitch.isEnabled = overlayReady && PhotosCropService.accessibilityEnabled(this)
-        macrosSwitch.isChecked = prefs.getBoolean(OverlayService.KEY_MACROS_ENABLED, false) &&
-            MacroAccessibilityService.accessibilityEnabled(this)
-        macrosSwitch.isEnabled = overlayReady && MacroAccessibilityService.accessibilityEnabled(this)
+        macrosSwitch.isChecked = macroAccess && prefs.getBoolean(OverlayService.KEY_MACROS_ENABLED, false)
+        macrosSwitch.isEnabled = overlayReady && macroAccess
+        snippetsSwitch.isChecked = macroAccess && prefs.getBoolean(OverlayService.KEY_SNIPPETS_ENABLED, false)
+        snippetsSwitch.isEnabled = overlayReady && macroAccess
         playSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_PLAY, enabled) }
         rotateSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_ROTATE, enabled) }
         brightnessSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_BRIGHTNESS, enabled) }
         tabsSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_TABS, enabled) }
         photosSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_PHOTOS, enabled) }
         macrosSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_MACROS, enabled) }
+        snippetsSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_SNIPPETS, enabled) }
     }
 
     private fun toggleWidget(widget: String, enabled: Boolean) {
@@ -324,7 +339,7 @@ class MainActivity : Activity() {
             refreshControls()
             return
         }
-        if (enabled && widget == OverlayService.WIDGET_MACROS && !MacroAccessibilityService.accessibilityEnabled(this)) {
+        if (enabled && OverlayService.usesMacroAccess(widget) && !MacroAccessibilityService.accessibilityEnabled(this)) {
             Toast.makeText(this, R.string.macro_accessibility_needed, Toast.LENGTH_LONG).show()
             refreshControls()
             return
