@@ -71,8 +71,8 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             emptyList()
         }
         selected = getSharedPreferences("macro_overlay", MODE_PRIVATE).getString("selected", null)
-        playback = MacroPlayback(this, handler, ::screen, ::showPlayback, overlay::blocksGesture)
-        batch = MacroBatch(handler, ::screen, playback, { line ->
+        playback = MacroPlayback(this, handler, { screen() }, ::showPlayback, overlay::blocksGesture)
+        batch = MacroBatch(handler, { screen() }, playback, { line ->
             status = line
             render()
         }, ::batchFinished)
@@ -152,14 +152,29 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
         }
     }
 
-    private fun screen(): MacroScreen? {
+    private fun screen(includePopup: Boolean = true): MacroScreen? {
         if (!active || !overlayAllowed() || getSystemService(KeyguardManager::class.java).isKeyguardLocked) return null
         val windows = windows
         if (windows.any { it.isActive && it.type == AccessibilityWindowInfo.TYPE_SYSTEM }) return null
         val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-        val app = apps.filter { it.isActive || it.isFocused }.maxByOrNull { it.layer } ?: return null
-        val root = app.root ?: return null
-        if (root.packageName.isNullOrEmpty() || root.packageName.toString() == packageName) return null
+        val focusedApp = apps.filter { it.isActive || it.isFocused }.maxByOrNull { it.layer } ?: return null
+        val focusedRoot = focusedApp.root ?: return null
+        val foregroundPackage = focusedRoot.packageName?.toString().orEmpty()
+        if (foregroundPackage.isEmpty() || foregroundPackage == packageName) return null
+
+        // Compose popups can appear above their app while keyboard focus stays on the parent window.
+        val popup = if (includePopup) {
+            val focusedBounds = Rect().also(focusedApp::getBoundsInScreen)
+            apps.asSequence()
+                .filter { it.layer > focusedApp.layer }
+                .sortedByDescending { it.layer }
+                .firstNotNullOfOrNull { window ->
+                    val bounds = Rect().also(window::getBoundsInScreen)
+                    if (!Rect.intersects(focusedBounds, bounds)) null
+                    else window.root?.takeIf { it.packageName?.toString() == foregroundPackage }?.let { window to it }
+                }
+        } else null
+        val (app, root) = popup ?: (focusedApp to focusedRoot)
         val frame = MacroScreen(app, root)
         if (!frame.scope.browser || frame.scope.origin != null) return frame
         // A popup may temporarily own focus above the browser chrome.
@@ -764,7 +779,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
         if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
 
     private fun insertSnippet(snippet: MacroSnippet) {
-        val frame = screen() ?: return notice("Focus the prompt or text field first.")
+        val frame = screen(includePopup = false) ?: return notice("Focus the prompt or text field first.")
         val node = focusedEditor(frame) ?: return notice("Focus the prompt or text field first.")
         val original = editorText(node)
         val insertion = insertMacroSnippet(original, node.textSelectionStart, node.textSelectionEnd, snippet.text)
@@ -807,7 +822,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     ) {
         handler.postDelayed({
             if (!active) return@postDelayed
-            val current = screen()
+            val current = screen(includePopup = false)
             val editor = current?.takeIf { it.scope.app == original.scope.app && it.windowId == node.windowId }
                 ?.let(::focusedEditor)
             if (editor != null && editorText(editor) == insertion.text) {

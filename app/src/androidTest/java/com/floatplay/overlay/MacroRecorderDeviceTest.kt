@@ -46,15 +46,27 @@ class MacroRecorderDeviceTest {
     }
 
     @Test fun recordsAndReplaysMenuAfterItsAnchorMoves() {
-        withFixture {
+        recordAndReplayMenu(nonFocusableMenu = false)
+    }
+
+    @Test fun recordsAndReplaysNonFocusablePopup() {
+        recordAndReplayMenu(nonFocusableMenu = true)
+    }
+
+    private fun recordAndReplayMenu(nonFocusableMenu: Boolean) {
+        withFixture(nonFocusableMenu = nonFocusableMenu) {
             click("Open Macros")
             click("Record")
             click("Current screen")
             find("Perform the actions in the app.")
             activate("Thread actions")
-            find("Archive")
+            val menuItem = find("Archive")
+            if (nonFocusableMenu) {
+                val popup = automation.windows.single { it.id == menuItem.windowId }
+                assertTrue(!popup.isActive && !popup.isFocused)
+            }
             find("● Recording · 1 step")
-            val archive = bounds(find("Archive"))
+            val archive = bounds(menuItem)
             activate("Teach tap")
             movePointer(archive)
             // Some Android builds close a popup when the pointer is dragged from outside it.
@@ -84,9 +96,11 @@ class MacroRecorderDeviceTest {
     @Test fun insertsSnippetIntoTheExistingPrompt() {
         withFixture {
             click("Prompt field")
+            if (!find("Prompt field", editable = true).isFocused) activate("Prompt field")
             click("Open Macros")
             click("Snippets")
-            click("Insert Phased plan")
+            find("Prompt field", editable = true, focused = true)
+            activate("Insert Phased plan")
             find("Draft Please develop the plan in a phased approach. When the plan is ready, we will proceed with phase 1")
             click("Manage snippets")
             click("Add snippet")
@@ -162,7 +176,7 @@ class MacroRecorderDeviceTest {
         throw AssertionError("The fixture did not reach the last page.")
     }
 
-    private fun withFixture(showThreadList: Boolean = false, run: () -> Unit) {
+    private fun withFixture(showThreadList: Boolean = false, nonFocusableMenu: Boolean = false, run: () -> Unit) {
         val context = instrumentation.targetContext
         automation.serviceInfo = automation.serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -180,7 +194,8 @@ class MacroRecorderDeviceTest {
         try {
             instrumentation.runOnMainSync { prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, false).apply() }
             val fixture = "${instrumentation.context.packageName}/${MacroFixtureActivity::class.java.name}"
-            shell("am start -W -n $fixture -f 0x10008000 --ez showThreadList $showThreadList")
+            shell("am start -W -n $fixture -f 0x10008000 --ez showThreadList $showThreadList " +
+                "--ez nonFocusableMenu $nonFocusableMenu")
             find("Archives: 0")
             val ready = SystemClock.uptimeMillis() + 8_000L
             while (!MacroAccessibilityService.accessibilityEnabled(context) && SystemClock.uptimeMillis() < ready) {
@@ -240,10 +255,10 @@ class MacroRecorderDeviceTest {
     private fun bounds(node: AccessibilityNodeInfo) = android.graphics.Rect().also(node::getBoundsInScreen)
 
     private fun find(label: String, editable: Boolean = false, inList: Boolean = false,
-                     timeoutMs: Long = 6_000L, overlayOnly: Boolean = false): AccessibilityNodeInfo {
+                     timeoutMs: Long = 6_000L, overlayOnly: Boolean = false, focused: Boolean = false): AccessibilityNodeInfo {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         do {
-            visible(label, editable, inList, overlayOnly)?.let { return it }
+            visible(label, editable, inList, overlayOnly, focused = focused)?.let { return it }
             SystemClock.sleep(80)
         } while (SystemClock.uptimeMillis() < deadline)
         val labels = fixtureNodes().flatMap(::labels).map(CharSequence::toString).toSet()
@@ -251,11 +266,12 @@ class MacroRecorderDeviceTest {
     }
 
     private fun visible(label: String, editable: Boolean = false, inList: Boolean = false,
-                        overlayOnly: Boolean = false, inFixture: Boolean = false): AccessibilityNodeInfo? =
+                        overlayOnly: Boolean = false, inFixture: Boolean = false, focused: Boolean = false): AccessibilityNodeInfo? =
         fixtureNodes().firstOrNull { node ->
             (!overlayOnly || node.packageName?.toString() == instrumentation.targetContext.packageName) &&
                 (!inFixture || node.packageName?.toString() == instrumentation.context.packageName) &&
-                (!editable || node.isEditable) && labels(node).any { it.toString() == label } &&
+                (!editable || node.isEditable) && (!focused || node.isFocused) &&
+                labels(node).any { it.toString() == label } &&
                 (!inList || generateSequence(node.parent) { it.parent }
                     .any { it.className?.toString() == "android.widget.ListView" })
         }

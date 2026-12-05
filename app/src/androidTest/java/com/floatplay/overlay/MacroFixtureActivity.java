@@ -2,12 +2,15 @@ package com.floatplay.overlay;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.PopupMenu;
+import android.widget.PopupWindow;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +36,20 @@ public final class MacroFixtureActivity extends Activity {
         opener.setText("Thread actions");
         opener.setAllCaps(false);
         opener.setOnClickListener(anchor -> {
+            if (getIntent().getBooleanExtra("nonFocusableMenu", false)) {
+                Button archive = new Button(this);
+                archive.setText("Archive");
+                archive.setAllCaps(false);
+                int width = Math.round(160 * getResources().getDisplayMetrics().density);
+                PopupWindow menu = new PopupWindow(archive, width, -2, false);
+                menu.setBackgroundDrawable(new ColorDrawable(Color.WHITE));
+                archive.setOnClickListener(item -> {
+                    count.setText("Archives: " + ++archives);
+                    menu.dismiss();
+                });
+                menu.showAsDropDown(anchor);
+                return;
+            }
             PopupMenu popup = new PopupMenu(this, anchor);
             popup.getMenu().add("Archive");
             popup.setOnMenuItemClickListener(item -> {
