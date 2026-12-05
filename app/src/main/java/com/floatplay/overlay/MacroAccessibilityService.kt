@@ -34,7 +34,6 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     private lateinit var store: MacroStore
     private var saved = emptyList<MacroPreset>()
     private var snippets: List<MacroSnippet>? = null
-    private var snippetsOpen = false
     private var inputComposing = false
     private var storeAvailable = true
     private var selected: String? = null
@@ -88,10 +87,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             OverlayService.KEY_MACROS_ENABLED, OverlayService.KEY_SNIPPETS_ENABLED -> sync()
             "macros_size", "macros_color" -> render()
             "snippets_size", "snippets_color" -> renderSnippets()
-            MacroStore.SNIPPETS_REVISION -> {
-                reloadSnippets()
-                if (snippetsOpen) renderSnippets()
-            }
+            MacroStore.SNIPPETS_REVISION -> reloadSnippets()
         }
     }
 
@@ -113,7 +109,6 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
         }
         if (showSnippets != snippetsActive) {
             snippetsActive = showSnippets
-            snippetsOpen = false
             if (showSnippets) renderSnippets()
             else {
                 snippetOverlay.clear()
@@ -160,7 +155,6 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     private fun deactivate() {
         macrosActive = false
         snippetsActive = false
-        snippetsOpen = false
         cancelOperations(keepRecording = false)
         handler.removeCallbacks(refresh)
         overlay.clear()
@@ -289,24 +283,17 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
 
     private fun renderSnippets() {
         if (!snippetsActive) return
-        if (!snippetsOpen) {
-            snippetOverlay.bubble({ snippetsOpen = true; renderSnippets() }, ::hideAll)
-            return
-        }
+        snippetOverlay.snippetBubble(::snippetSpokes)
+    }
+
+    private fun snippetSpokes(): List<SnippetWheel.Spoke> {
         val entries = snippets
-        val subtitle = when {
-            entries == null -> getString(R.string.snippets_load_error)
-            entries.isEmpty() -> getString(R.string.snippets_empty)
-            else -> null
-        }
-        snippetOverlay.panel(
-            getString(R.string.snippets_widget_title),
-            subtitle,
-            listOf(Control(getString(R.string.snippets_manage), run = ::manageSnippets)),
-            entries.orEmpty().map { snippet ->
-                Control(snippet.name, getString(R.string.snippets_insert_label, snippet.name)) { insertSnippet(snippet) }
-            },
-        ) { snippetsOpen = false; renderSnippets() }
+        if (entries == null) notice(getString(R.string.snippets_load_error))
+        else if (entries.isEmpty()) notice(getString(R.string.snippets_empty))
+        return entries.orEmpty().map { snippet ->
+            SnippetWheel.Spoke(snippet.name, getString(R.string.snippets_insert_label, snippet.name)) { insertSnippet(snippet) }
+        } + SnippetWheel.Spoke(getString(R.string.snippets_manage_short), getString(R.string.snippets_manage), secondary = true,
+            run = ::manageSnippets)
     }
 
     private fun hideAll() {
@@ -924,8 +911,6 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     }
 
     private fun manageSnippets() {
-        snippetsOpen = false
-        renderSnippets()
         startActivity(Intent(this, SnippetsActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS))
     }

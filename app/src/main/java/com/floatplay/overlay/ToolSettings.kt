@@ -42,13 +42,17 @@ object ToolSettings {
 
     fun minSize(tool: String) = when (tool) {
         OverlayService.WIDGET_BRIGHTNESS -> 64
-        OverlayService.WIDGET_MACROS, OverlayService.WIDGET_SNIPPETS -> 48
+        OverlayService.WIDGET_MACROS -> 48
         else -> 40
     }
     fun maxSize(tool: String) = if (tool == OverlayService.WIDGET_BRIGHTNESS) 160 else 96
 
     fun size(context: Context, tool: String): Int = prefs(context)
-        .getInt("${tool}_size", if (tool == OverlayService.WIDGET_BRIGHTNESS) 96 else 56)
+        .getInt("${tool}_size", when (tool) {
+            OverlayService.WIDGET_BRIGHTNESS -> 96
+            OverlayService.WIDGET_SNIPPETS -> 44
+            else -> 56
+        })
         .coerceIn(minSize(tool), maxSize(tool))
 
     fun color(context: Context, tool: String): Int = prefs(context)

@@ -7,6 +7,7 @@
     <string name="snippets_widget_title">Snippets</string>
     <string name="snippets_widget_description">Insert saved text into a focused field.</string>
     <string name="snippets_manage">Manage snippets</string>
+    <string name="snippets_manage_short">Manage…</string>
     <string name="snippets_add">Add snippet</string>
     <string name="snippets_edit">Edit snippet</string>
     <string name="snippets_save">Save</string>

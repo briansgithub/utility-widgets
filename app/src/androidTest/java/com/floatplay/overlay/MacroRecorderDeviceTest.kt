@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -136,7 +137,9 @@ class MacroRecorderDeviceTest {
             assertEquals(null, visible(text, overlayOnly = true))
             activate("Insert $label")
             find("Draft $text")
+            waitForHidden("Insert $label")
 
+            activate("Open Snippets")
             activate("Manage snippets")
             find(label, inList = true)
             click(label)
@@ -165,6 +168,59 @@ class MacroRecorderDeviceTest {
             assertEquals(null, visible("Insert Edited outline", overlayOnly = true))
             assertTrue(store.loadSnippets().none { it.name in listOf(label, "Edited outline") })
         }
+    }
+
+    @Test fun holdAndSlideToASpokeInsertsIt() {
+        withFixture(macros = false, snippets = true) {
+            click("Prompt field")
+            if (!find("Prompt field", editable = true).isFocused) activate("Prompt field")
+            val bubble = bounds(find("Open Snippets", overlayOnly = true))
+            val x = bubble.exactCenterX()
+            val y = bubble.exactCenterY()
+            assertEquals(null, visible("Insert Phased plan", overlayOnly = true))
+            val time = SystemClock.uptimeMillis()
+            input(time, MotionEvent.ACTION_DOWN, x, y)
+            var upX = x
+            var upY = y
+            try {
+                SystemClock.sleep(ViewConfiguration.getLongPressTimeout() + 250L)
+                val spoke = bounds(find("Insert Phased plan", overlayOnly = true))
+                for (step in 1..8) {
+                    SystemClock.sleep(25)
+                    upX = x + (spoke.exactCenterX() - x) * step / 8
+                    upY = y + (spoke.exactCenterY() - y) * step / 8
+                    input(time, MotionEvent.ACTION_MOVE, upX, upY)
+                }
+            } finally {
+                input(time, MotionEvent.ACTION_UP, upX, upY)
+            }
+            find("Draft Please develop the plan in a phased approach. When the plan is ready, we will proceed with phase 1")
+            waitForHidden("Insert Phased plan")
+        }
+    }
+
+    @Test fun draggingTheSnippetsBubbleSnapsToAnEdgeWithoutOpeningSpokes() {
+        withFixture(macros = false, snippets = true) {
+            val width = instrumentation.targetContext.resources.displayMetrics.widthPixels
+            val start = bounds(find("Open Snippets", overlayOnly = true))
+            drag(start.exactCenterX(), start.exactCenterY(), width * 0.7f, start.exactCenterY() + 120f)
+            awaitBubble { it.right >= width - 2 }
+            assertEquals(null, visible("Insert Phased plan", overlayOnly = true))
+            val moved = bounds(find("Open Snippets", overlayOnly = true))
+            drag(moved.exactCenterX(), moved.exactCenterY(), width * 0.3f, moved.exactCenterY() - 120f)
+            awaitBubble { it.left <= 2 }
+            assertEquals(null, visible("Insert Phased plan", overlayOnly = true))
+        }
+    }
+
+    private fun awaitBubble(condition: (android.graphics.Rect) -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 3_000L
+        var last = bounds(find("Open Snippets", overlayOnly = true))
+        while (!condition(last) && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(80)
+            last = bounds(find("Open Snippets", overlayOnly = true))
+        }
+        assertTrue("Snippets bubble did not snap to the edge: $last", condition(last))
     }
 
     private fun scrollToSnippetSettings() {
