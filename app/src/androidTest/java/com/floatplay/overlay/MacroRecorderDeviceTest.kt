@@ -3,9 +3,7 @@ package com.floatplay.overlay
 import android.app.Instrumentation
 import android.app.UiAutomation
 import android.accessibilityservice.AccessibilityServiceInfo
-import android.content.ComponentName
 import android.content.ContextWrapper
-import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -53,15 +51,16 @@ class MacroRecorderDeviceTest {
             click("Record")
             click("Current screen")
             find("Perform the actions in the app.")
-            click("Thread actions")
+            activate("Thread actions")
+            find("Archive")
             find("● Recording · 1 step")
             val archive = bounds(find("Archive"))
-            click("Teach tap")
-            val pointer = bounds(find("Run or select the highlighted target"))
-            val offset = 18 * instrumentation.targetContext.resources.displayMetrics.density
-            drag(pointer.exactCenterX(), pointer.exactCenterY(), archive.exactCenterX(),
-                archive.exactCenterY() + pointer.height() / 2f + offset)
-            click("Run or select the highlighted target")
+            activate("Teach tap")
+            movePointer(archive)
+            // Some Android builds close a popup when the pointer is dragged from outside it.
+            if (visible("Archive", inFixture = true) == null) activate("Thread actions")
+            find("Archive", overlayOnly = true)
+            activate(AIM_HANDLE)
             find("Archives: 1")
             find("● Recording · 2 steps")
             click("Stop")
@@ -143,13 +142,16 @@ class MacroRecorderDeviceTest {
     }
 
     private fun aimAt(label: String) {
-        val target = bounds(find(label))
-        val handle = "Run or select the highlighted target"
-        val pointer = bounds(find(handle))
+        movePointer(bounds(find(label)))
+        find(label, overlayOnly = true)
+        activate(AIM_HANDLE)
+    }
+
+    private fun movePointer(target: android.graphics.Rect) {
+        val pointer = bounds(find(AIM_HANDLE))
         val offset = 18 * instrumentation.targetContext.resources.displayMetrics.density
         drag(pointer.exactCenterX(), pointer.exactCenterY(), target.exactCenterX(),
             target.exactCenterY() + pointer.height() / 2f + offset)
-        click(handle)
     }
 
     private fun scrollToBottom() {
@@ -175,11 +177,10 @@ class MacroRecorderDeviceTest {
         }
         val prefs = ToolSettings.prefs(context)
         val original = prefs.getBoolean(OverlayService.KEY_MACROS_ENABLED, false)
-        context.startActivity(Intent().setComponent(ComponentName(instrumentation.context.packageName,
-            MacroFixtureActivity::class.java.name))
-            .putExtra("showThreadList", showThreadList)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         try {
+            instrumentation.runOnMainSync { prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, false).apply() }
+            val fixture = "${instrumentation.context.packageName}/${MacroFixtureActivity::class.java.name}"
+            shell("am start -W -n $fixture -f 0x10008000 --ez showThreadList $showThreadList")
             find("Archives: 0")
             val ready = SystemClock.uptimeMillis() + 8_000L
             while (!MacroAccessibilityService.accessibilityEnabled(context) && SystemClock.uptimeMillis() < ready) {
@@ -238,29 +239,44 @@ class MacroRecorderDeviceTest {
 
     private fun bounds(node: AccessibilityNodeInfo) = android.graphics.Rect().also(node::getBoundsInScreen)
 
-    private fun find(label: String, editable: Boolean = false, inList: Boolean = false, timeoutMs: Long = 6_000L): AccessibilityNodeInfo {
+    private fun find(label: String, editable: Boolean = false, inList: Boolean = false,
+                     timeoutMs: Long = 6_000L, overlayOnly: Boolean = false): AccessibilityNodeInfo {
         val deadline = SystemClock.uptimeMillis() + timeoutMs
-        val seen = linkedSetOf<String>()
         do {
-            for (window in automation.windows) {
-                val root = window.root ?: continue
-                if (root.packageName?.toString() !in setOf(instrumentation.context.packageName, instrumentation.targetContext.packageName)) continue
-                val remaining = ArrayDeque(listOf(root))
-                while (remaining.isNotEmpty()) {
-                    val node = remaining.removeFirst()
-                    if (node.isVisibleToUser) {
-                        listOfNotNull(node.text, node.contentDescription, node.hintText).forEach {
-                            if (it.toString() == label && (!editable || node.isEditable) &&
-                                (!inList || generateSequence(node.parent) { parent -> parent.parent }
-                                    .any { parent -> parent.className?.toString() == "android.widget.ListView" })) return node
-                            seen.add(it.toString())
-                        }
-                    }
-                    repeat(node.childCount) { index -> node.getChild(index)?.let(remaining::add) }
-                }
-            }
+            visible(label, editable, inList, overlayOnly)?.let { return it }
             SystemClock.sleep(80)
         } while (SystemClock.uptimeMillis() < deadline)
-        throw AssertionError("Missing $label. Visible on fixture: $seen")
+        val labels = fixtureNodes().flatMap(::labels).map(CharSequence::toString).toSet()
+        throw AssertionError("Missing $label. Visible on fixture: $labels")
+    }
+
+    private fun visible(label: String, editable: Boolean = false, inList: Boolean = false,
+                        overlayOnly: Boolean = false, inFixture: Boolean = false): AccessibilityNodeInfo? =
+        fixtureNodes().firstOrNull { node ->
+            (!overlayOnly || node.packageName?.toString() == instrumentation.targetContext.packageName) &&
+                (!inFixture || node.packageName?.toString() == instrumentation.context.packageName) &&
+                (!editable || node.isEditable) && labels(node).any { it.toString() == label } &&
+                (!inList || generateSequence(node.parent) { it.parent }
+                    .any { it.className?.toString() == "android.widget.ListView" })
+        }
+
+    private fun fixtureNodes(): Sequence<AccessibilityNodeInfo> = sequence {
+        val packages = setOf(instrumentation.context.packageName, instrumentation.targetContext.packageName)
+        for (window in automation.windows) {
+            val root = window.root ?: continue
+            if (root.packageName?.toString() !in packages) continue
+            val remaining = ArrayDeque(listOf(root))
+            while (remaining.isNotEmpty()) {
+                val node = remaining.removeFirst()
+                if (node.isVisibleToUser) yield(node)
+                repeat(node.childCount) { index -> node.getChild(index)?.let(remaining::add) }
+            }
+        }
+    }
+
+    private fun labels(node: AccessibilityNodeInfo) = listOfNotNull(node.text, node.contentDescription, node.hintText)
+
+    companion object {
+        private const val AIM_HANDLE = "Run or select the highlighted target"
     }
 }

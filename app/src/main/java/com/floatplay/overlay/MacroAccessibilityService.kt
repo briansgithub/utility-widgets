@@ -131,7 +131,9 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             return
         }
         val currentCapture = capture
-        if (currentCapture != null && !teaching && event.eventType in recordableEvents) record(event, currentCapture)
+        if (currentCapture != null && aim == null && !teaching && event.eventType in recordableEvents) {
+            record(event, currentCapture)
+        }
         if (capture == null && aim == null && marking == null && !playback.active && !runningBatch) return
         val activeWindowEvent = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED && windows.any {

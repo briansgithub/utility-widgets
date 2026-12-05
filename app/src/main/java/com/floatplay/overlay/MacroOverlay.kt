@@ -30,7 +30,6 @@ internal class MacroOverlay(private val context: Context) {
     private val prefs = context.getSharedPreferences("macro_overlay", Context.MODE_PRIVATE)
     private var dock: View? = null
     private var pointer: Button? = null
-    private var pointerParams: WindowManager.LayoutParams? = null
     private var outline: Outline? = null
     private var dialog: AlertDialog? = null
     private var capture: View? = null
@@ -141,16 +140,25 @@ internal class MacroOverlay(private val context: Context) {
             setOnClickListener { confirm() }
         }
         pointer = handle
-        pointerParams = params
-        drag(handle, handle, params, moved = moved, onMove = moved)
+        var previousBounds: Rect? = null
+        handle.viewTreeObserver.addOnPreDrawListener {
+            val currentBounds = bounds(handle)
+            if (currentBounds != previousBounds) {
+                previousBounds = currentBounds
+                handle.post { if (pointer === handle) moved() }
+            }
+            true
+        }
+        drag(handle, handle, params)
         manager.addView(handle, params)
     }
 
     fun pointerPoint(): Pair<Int, Int>? {
-        val location = pointerParams ?: return null
-        val above = location.y - dp(18)
-        val y = if (above < safe.top) location.y + location.height + dp(18) else above
-        return (location.x + location.width / 2) to y
+        val handle = pointer?.takeIf { it.isAttachedToWindow && it.isLaidOut } ?: return null
+        val location = bounds(handle)
+        val above = location.top - dp(18)
+        val y = if (above < safe.top) location.bottom + dp(18) else above
+        return location.centerX() to y
     }
 
     fun setPointerEnabled(enabled: Boolean) {
@@ -160,7 +168,6 @@ internal class MacroOverlay(private val context: Context) {
     fun removePointer() {
         pointer?.let(manager::removeView)
         pointer = null
-        pointerParams = null
     }
 
     fun highlight(bounds: Rect? = null, point: Pair<Int, Int>? = null) {
@@ -187,9 +194,11 @@ internal class MacroOverlay(private val context: Context) {
             val height = dp(48).coerceAtMost(visible.height())
             val x = visible.right - width
             val y = visible.centerY() - height / 2
-            val marker = button(Control(if (row.checked) "✓" else "☐", row.description, primary = row.checked) {
-                row.toggle(x + width / 2, y + height / 2)
-            })
+            val marker = button(Control(if (row.checked) "✓" else "☐", row.description, primary = row.checked) { })
+            marker.setOnClickListener { clicked ->
+                val location = bounds(clicked)
+                row.toggle(location.centerX(), location.centerY())
+            }
             markers.add(marker)
             manager.addView(marker, params(width, height, x, y, true))
         }
@@ -422,6 +431,7 @@ internal class MacroOverlay(private val context: Context) {
     private fun params(width: Int, height: Int, x: Int, y: Int, touchable: Boolean) =
         WindowManager.LayoutParams(width, height, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE), PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.getAbsoluteGravity(Gravity.START, View.LAYOUT_DIRECTION_LTR)
             setFitInsetsTypes(0)
@@ -440,8 +450,7 @@ internal class MacroOverlay(private val context: Context) {
         host: View,
         params: WindowManager.LayoutParams,
         longClick: Boolean = false,
-        moved: () -> Unit,
-        onMove: () -> Unit = {},
+        moved: () -> Unit = {},
     ) {
         var downX = 0f
         var downY = 0f
@@ -472,7 +481,6 @@ internal class MacroOverlay(private val context: Context) {
                         params.y = startY + dy.roundToInt()
                         clamp(params, host)
                         manager.updateViewLayout(host, params)
-                        onMove()
                     }
                 }
                 MotionEvent.ACTION_UP -> {
