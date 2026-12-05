@@ -35,7 +35,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps user-enabled floating media, auto-rotate, brightness, browser-tab, and photo-crop utility controls available over other apps." />
+                android:value="Keeps user-enabled floating utility controls available over other apps." />
         </service>
 
         <service
@@ -66,6 +66,17 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/tools_widget_info" />
         </receiver>
+
+        <service
+            android:name=".MacroAccessibilityService"
+            android:label="@string/macro_accessibility_title"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/macro_accessibility_service" />
+        </service>
 
         <service
             android:name=".MediaNotificationListener"

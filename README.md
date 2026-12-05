@@ -1,6 +1,6 @@
 # Float Tools
 
-Android app with independently configurable floating play/pause and auto-rotate buttons, a brightness dial, Chrome/Firefox tab controls, and a Google Photos crop pad.
+Android app with independently configurable floating play/pause and auto-rotate buttons, a brightness dial, Chrome/Firefox tab controls, a Google Photos crop pad, and a macro recorder.
 
 The integrated Float Tools app is at the repository root. Browser-tab controls are part of this app; the separate Tab Bubble project has been retired.
 
@@ -17,11 +17,19 @@ Repeat the same gesture to hide that tool. Keep consecutive taps less than 450 m
 
 **Five taps toggle Photos crop** by default. Enable **Float Tools — photo crop** once from Permissions. The six-button pad appears only while Google Photos has Crop and rotate open. Clockwise and counterclockwise use the slider’s smallest step. Each direction moves the photo by the shortest drag Android still treats as a drag. If five taps is already assigned, Photos crop chooses an unused count.
 
+**Six taps toggle Macros** by default. Enable **Float Tools — macros** in Permissions, then open the app you want to automate. Tap the floating bubble for **Record**, **Stop**, **Play**, and **Save**. Record from the current screen or point at a list item to make that item interchangeable. When Android omits an event, use **Teach tap** or **Teach hold** and point at the control. **Gesture** captures one stroke relative to a control.
+
+On an item-based macro, **Play** opens a pointer. Drag it to a row and tap the pointer to run once. The pointer stays put for the next row. **Options → Step through** previews each control before acting. **Replace** reteaches the highlighted step. To share a preset across apps, record in the other app and add the recording to that preset when saving. Browser recordings automatically match only a verified site origin. If Android supplies just the browser, choose the recording for that run and preview the first target.
+
+**Snippets** inserts frequently used prompt text. Focus the text field, open **Macros → Snippets**, and tap an entry. The tool inserts at the cursor, replaces selected text, or appends when the app hides the cursor location. Use **Manage snippets** to add, edit, or delete multiline entries. The prompt stays in the editor for you to review and send.
+
+**Options → Mark items** lets you mark rows while scrolling, then remove any from the review list before running the batch. Batch playback checks the list for duplicate matches first and advances after each selected row leaves the list. It pauses when it cannot verify identity or removal. This requires the app to expose distinguishable rows and accessible scroll actions. Use Aim for lists that lack those controls.
+
 Browser-tab controls appear only over regular Chrome or Firefox. Tap the circle to close the active tab; drag the circle to move the whole widget. Swipe up on the rectangle to open the browser’s tabs / tab-groups viewer; the rectangle no longer moves the widget, so reposition it only by touching and dragging the circle. A mostly horizontal rectangle swipe selects **next on left, previous on right** by default. Turn on **Reverse left/right tab swipes** in the Browser tabs card for the opposite mapping. This preference persists and applies to both browsers. Direction locking, immediate circle taps, and the 1 ms injected toolbar gesture are retained. Keep the browser address bar visible. The 1 ms value is the injected stroke duration, not a guarantee about browser animation or reliable recognition in every browser version.
 
-The notification's hide-all action and long-press hide-all gesture also disable Browser tabs and Photos crop. Accessibility permission can expose screen content; the service reads native browser controls on demand and does not save or transmit page content. The app has no internet permission. See [browser-tab validation](BROWSER_TABS.md) for exact checks and remaining device validation.
+The notification's hide-all action and long-press hide-all gesture also disable Browser tabs, Photos crop, and Macros. The browser-tabs service reads native browser controls on demand and does not save or transmit page content. The app has no internet permission. See [browser-tab validation](BROWSER_TABS.md) for exact checks and remaining device validation.
 
-The dark app screen provides independent tap counts (1–5, unique per tool), 40–96 dp size sliders and color pickers for Media, Rotate, Browser tabs, and Photos crop. Brightness retains its 64–160 dp dial slider. Browser-tab size scales the circle and rectangle together; its selected color applies to both, with contrasting text on light colors. Appearance changes apply to visible controls and persist across app restarts. To swap tap counts, temporarily assign one tool an unused count.
+The dark app screen provides independent tap counts (1–6, unique per tool), 40–96 dp size sliders and color pickers for Media, Rotate, Browser tabs, and Photos crop. Macros starts at 48 dp and Brightness uses a 64–160 dp dial slider. Browser-tab size scales the circle and rectangle together; its selected color applies to both, with contrasting text on light colors. Appearance changes apply to visible controls and persist across app restarts. To swap tap counts, temporarily assign one tool an unused count.
 
 Default colors match the selections captured from the Pixel 9 Pro: Media `#16168D`, Rotate `#FFC926`, and Browser tabs `#919191`. Photos crop defaults to `#188038`. These defaults apply when a tool has no saved color; custom saved colors continue to take precedence.
 

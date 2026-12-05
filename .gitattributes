@@ -1,0 +1,2 @@
+# Android lint's Kotlin indentation check needs line offsets to agree with the source.
+app/src/main/java/com/floatplay/overlay/OverlayService.kt text eol=lf

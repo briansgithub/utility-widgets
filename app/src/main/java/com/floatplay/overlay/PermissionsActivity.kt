@@ -59,6 +59,8 @@ class PermissionsActivity : Activity() {
         button(content, R.string.tab_accessibility_button) { Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
         text(content, getString(R.string.photos_service_description))
         button(content, R.string.photos_accessibility_button) { Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
+        text(content, getString(R.string.macro_service_description))
+        button(content, R.string.macro_accessibility_button) { Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
         button(content, R.string.notifications_permission_button) {
             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
         }
@@ -77,6 +79,7 @@ class PermissionsActivity : Activity() {
             line(R.string.permission_playback, listenerEnabled()),
             line(R.string.permission_browser_tabs, TabControls.accessibilityEnabled(this)),
             line(R.string.permission_photo_crop, PhotosCropService.accessibilityEnabled(this)),
+            line(R.string.macros_widget_title, MacroAccessibilityService.accessibilityEnabled(this)),
             line(R.string.permission_notifications, getSystemService(NotificationManager::class.java).areNotificationsEnabled()),
         )
         if (Build.VERSION.SDK_INT >= 31) lines.add(line(R.string.permission_extra_dim, ExtraDim.available(this)))

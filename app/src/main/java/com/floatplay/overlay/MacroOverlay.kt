@@ -1,0 +1,536 @@
+package com.floatplay.overlay
+
+import android.app.AlertDialog
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import kotlin.math.roundToInt
+
+internal class MacroOverlay(private val context: Context) {
+    private val manager = context.getSystemService(WindowManager::class.java)
+    private val handler = Handler(Looper.getMainLooper())
+    private val prefs = context.getSharedPreferences("macro_overlay", Context.MODE_PRIVATE)
+    private var dock: View? = null
+    private var pointer: Button? = null
+    private var pointerParams: WindowManager.LayoutParams? = null
+    private var outline: Outline? = null
+    private var dialog: AlertDialog? = null
+    private var capture: View? = null
+    private val markers = mutableListOf<View>()
+    private var pendingChoice: Runnable? = null
+    private val accent get() = ToolSettings.color(context, OverlayService.WIDGET_MACROS)
+    private val accentText get() = if (Color.luminance(accent) > 0.48f) 0xFF10151C.toInt() else Color.WHITE
+    private val screen get() = manager.currentWindowMetrics.bounds
+    private val safe get() = Rect(screen).apply {
+        val insets = manager.currentWindowMetrics.windowInsets
+            .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+        left += insets.left
+        right -= insets.right
+        top += insets.top
+        bottom -= insets.bottom
+    }
+
+    fun bubble(open: () -> Unit, hideAll: () -> Unit) {
+        val size = dp(ToolSettings.size(context, OverlayService.WIDGET_MACROS))
+        val params = dockParams(size, size)
+        val button = Button(context).apply {
+            text = "●▶"
+            contentDescription = "Open Macros"
+            textSize = 17f
+            isAllCaps = false
+            setTextColor(accentText)
+            setPadding(0, 0, 0, 0)
+            background = background(accent, size.toFloat() / 2)
+            setOnClickListener { open() }
+            setOnLongClickListener { hideAll(); true }
+        }
+        drag(button, button, params, longClick = true, moved = { saveDock(params) })
+        showDock(button, params)
+    }
+
+    fun panel(
+        title: String,
+        description: String?,
+        actions: List<Control>,
+        rows: List<Control> = emptyList(),
+        close: (() -> Unit)? = null,
+    ) {
+        val width = minOf(dp(320), safe.width())
+        val host = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(7), dp(10), dp(8))
+            background = background(0xFF202B35.toInt(), dp(16).toFloat())
+            elevation = dp(6).toFloat()
+        }
+        val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        val label = TextView(context).apply {
+            text = title
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            maxLines = 2
+            minHeight = dp(40)
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+        if (close != null) header.addView(button(Control("×", "Collapse Macros", run = close)), LinearLayout.LayoutParams(dp(48), dp(48)))
+        host.addView(header)
+        if (!description.isNullOrBlank()) host.addView(TextView(context).apply {
+            text = description
+            textSize = 13f
+            maxLines = 3
+            setTextColor(0xFFC8D4E0.toInt())
+            setPadding(0, 0, 0, dp(6))
+        })
+        if (rows.isNotEmpty()) {
+            val entries = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                rows.forEach { control ->
+                    addView(button(control).apply {
+                        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(dp(12), 0, dp(12), 0)
+                    }, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(4) })
+                }
+            }
+            host.addView(ScrollView(context).apply { addView(entries) }, LinearLayout.LayoutParams(-1,
+                minOf(dp(52) * rows.size, dp(230), (safe.height() / 3).coerceAtLeast(dp(48)))))
+        }
+        actions.chunked(4).forEach { group ->
+            host.addView(LinearLayout(context).apply {
+                group.forEach { control ->
+                    addView(button(control), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
+                }
+            })
+        }
+        val params = dockParams(width, -2)
+        drag(label, host, params, moved = { saveDock(params) })
+        showDock(host, params)
+    }
+
+    fun showPointer(title: String, confirm: () -> Unit, moved: () -> Unit) {
+        if (pointer != null) return
+        val size = dp(56)
+        val area = safe
+        val params = params(size, size, area.centerX() - size / 2, area.top + area.height() * 2 / 3, touchable = true)
+        val handle = Button(context).apply {
+            text = "◎"
+            contentDescription = title
+            textSize = 21f
+            setTextColor(accentText)
+            setPadding(0, 0, 0, 0)
+            background = background(accent, size.toFloat() / 2)
+            setOnClickListener { confirm() }
+        }
+        pointer = handle
+        pointerParams = params
+        drag(handle, handle, params, moved = moved, onMove = moved)
+        manager.addView(handle, params)
+    }
+
+    fun pointerPoint(): Pair<Int, Int>? {
+        val location = pointerParams ?: return null
+        val above = location.y - dp(18)
+        val y = if (above < safe.top) location.y + location.height + dp(18) else above
+        return (location.x + location.width / 2) to y
+    }
+
+    fun setPointerEnabled(enabled: Boolean) {
+        pointer?.isEnabled = enabled
+    }
+
+    fun removePointer() {
+        pointer?.let(manager::removeView)
+        pointer = null
+        pointerParams = null
+    }
+
+    fun highlight(bounds: Rect? = null, point: Pair<Int, Int>? = null) {
+        if (bounds == null && point == null) {
+            outline?.let(manager::removeView)
+            outline = null
+            return
+        }
+        val view = outline ?: Outline(context).also {
+            manager.addView(it, params(-1, -1, 0, 0, touchable = false))
+            outline = it
+        }
+        view.bounds = bounds
+        view.point = point
+        view.invalidate()
+    }
+
+    fun markRows(rows: List<Mark>) {
+        clearMarkers()
+        for (row in rows) {
+            val visible = Rect(row.bounds)
+            if (!visible.intersect(safe) || visible.height() < dp(30)) continue
+            val width = dp(48).coerceAtMost(visible.width())
+            val height = dp(48).coerceAtMost(visible.height())
+            val x = visible.right - width
+            val y = visible.centerY() - height / 2
+            val marker = button(Control(if (row.checked) "✓" else "☐", row.description, primary = row.checked) {
+                row.toggle(x + width / 2, y + height / 2)
+            })
+            markers.add(marker)
+            manager.addView(marker, params(width, height, x, y, true))
+        }
+    }
+
+    fun clearMarkers() {
+        markers.forEach(manager::removeView)
+        markers.clear()
+    }
+
+    fun choose(title: String, choices: List<String>, choose: (Int) -> Unit) {
+        showDialog(AlertDialog.Builder(context).setTitle(title)
+            .setItems(choices.toTypedArray()) { window, index ->
+                window.dismiss()
+                pendingChoice?.let(handler::removeCallbacks)
+                val next = Runnable { pendingChoice = null; choose(index) }
+                pendingChoice = next
+                handler.postDelayed(next, 140L)
+            }
+            .setNegativeButton("Cancel", null).create())
+    }
+
+    fun name(default: String = "", save: (String) -> Unit) {
+        val field = EditText(context).apply {
+            isSingleLine = true
+            hint = "Preset name"
+            setText(default)
+            setSelection(length())
+        }
+        val holder = LinearLayout(context).apply {
+            setPadding(dp(24), 0, dp(24), 0)
+            addView(field, LinearLayout.LayoutParams(-1, -2))
+        }
+        val entry = AlertDialog.Builder(context).setTitle("Save macro").setView(holder)
+            .setNegativeButton("Cancel", null).setPositiveButton("Save", null).create()
+        showDialog(entry)
+        entry.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val value = field.text.toString().trim()
+            if (value.isEmpty() || value.length > 64) field.error = "Enter 1–64 characters"
+            else {
+                entry.dismiss()
+                save(value)
+            }
+        }
+    }
+
+    fun editSnippet(snippet: MacroSnippet?, save: (MacroSnippet) -> Unit, delete: () -> Unit) {
+        val name = EditText(context).apply {
+            hint = "Snippet name"
+            isSingleLine = true
+            setText(snippet?.name.orEmpty())
+        }
+        val text = EditText(context).apply {
+            hint = "Text to insert"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+            maxLines = 7
+            gravity = Gravity.TOP or Gravity.START
+            setText(snippet?.text.orEmpty())
+        }
+        val fields = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), 0, dp(24), 0)
+            addView(name, LinearLayout.LayoutParams(-1, -2))
+            addView(text, LinearLayout.LayoutParams(-1, -2))
+        }
+        val builder = AlertDialog.Builder(context)
+            .setTitle(if (snippet == null) "Add snippet" else "Edit snippet")
+            .setView(fields).setNegativeButton("Cancel", null).setPositiveButton("Save", null)
+        if (snippet != null) builder.setNeutralButton("Delete") { window, _ ->
+            window.dismiss()
+            choose("Delete ${snippet.name}?", listOf("Delete snippet")) { delete() }
+        }
+        val entry = builder.create()
+        showDialog(entry)
+        entry.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val label = name.text.toString().trim()
+            val body = text.text.toString()
+            when {
+                label.isEmpty() || label.length > 64 -> name.error = "Enter 1–64 characters"
+                body.isBlank() -> text.error = "Enter text to insert"
+                else -> {
+                    entry.dismiss()
+                    save(MacroSnippet(label, body))
+                }
+            }
+        }
+    }
+
+    fun review(title: String, lines: List<String>, action: String, confirm: () -> Unit) {
+        val list = TextView(context).apply {
+            text = lines.joinToString("\n\n")
+            textSize = 15f
+            setPadding(dp(24), dp(12), dp(24), dp(12))
+        }
+        showDialog(AlertDialog.Builder(context).setTitle(title)
+            .setView(ScrollView(context).apply { addView(list) }).setNegativeButton("Back", null)
+            .setPositiveButton(action) { window, _ -> window.dismiss(); confirm() }.create())
+    }
+
+    fun captureGesture(cancel: () -> Unit, finish: (List<MacroPoint>, Long) -> Unit) {
+        val points = mutableListOf<MacroPoint>()
+        var down = 0L
+        val layer = GestureLayer(context)
+        layer.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    down = event.eventTime
+                    points.clear()
+                    points.add(MacroPoint(event.rawX, event.rawY))
+                }
+                MotionEvent.ACTION_MOVE -> if (points.size < 180) points.add(MacroPoint(event.rawX, event.rawY))
+                MotionEvent.ACTION_UP -> {
+                    view.performClick()
+                    points.add(MacroPoint(event.rawX, event.rawY))
+                    removeCapture()
+                    finish(points.toList(), event.eventTime - down)
+                }
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
+                    removeCapture()
+                    cancel()
+                }
+            }
+            true
+        }
+        val area = safe
+        val stop = button(Control("Cancel gesture", run = { removeCapture(); cancel() }))
+        layer.addView(stop, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+            topMargin = area.top + dp(4)
+            marginEnd = maxOf(area.left - screen.left, screen.right - area.right) + dp(4)
+        })
+        capture = layer
+        manager.addView(layer, params(-1, -1, 0, 0, touchable = true))
+    }
+
+    fun removeCapture() {
+        capture?.let(manager::removeView)
+        capture = null
+    }
+
+    fun dockBounds(): Rect? {
+        return dock?.let(::bounds)
+    }
+
+    fun blocksGesture(points: List<MacroPoint>): Boolean {
+        val obstacles = listOfNotNull(dockBounds(), pointer?.let(::bounds))
+        return obstacles.any { area ->
+            points.any { area.contains(it.x.toInt(), it.y.toInt()) } || points.zipWithNext().any { (first, second) ->
+                val segment = Rect(
+                    minOf(first.x, second.x).toInt(), minOf(first.y, second.y).toInt(),
+                    maxOf(first.x, second.x).toInt() + 1, maxOf(first.y, second.y).toInt() + 1,
+                )
+                Rect.intersects(area, segment)
+            }
+        }
+    }
+
+    private fun bounds(view: View): Rect {
+        val xy = IntArray(2).also(view::getLocationOnScreen)
+        return Rect(xy[0], xy[1], xy[0] + view.width, xy[1] + view.height)
+    }
+
+    fun clear() {
+        pendingChoice?.let(handler::removeCallbacks)
+        pendingChoice = null
+        dialog?.dismiss()
+        dialog = null
+        removeCapture()
+        removePointer()
+        highlight()
+        clearMarkers()
+        dock?.let(manager::removeView)
+        dock = null
+    }
+
+    private fun button(control: Control) = Button(context).apply {
+        text = control.label
+        contentDescription = control.description
+        isAllCaps = false
+        textSize = 13f
+        minWidth = 0
+        minimumWidth = 0
+        minHeight = dp(48)
+        setPadding(dp(4), dp(4), dp(4), dp(4))
+        setTextColor(when {
+            !control.enabled -> 0xFFADB7C1.toInt()
+            control.primary -> accentText
+            else -> Color.WHITE
+        })
+        background = background(if (control.primary) accent else 0xFF344450.toInt(), dp(8).toFloat())
+        isEnabled = control.enabled
+        setOnClickListener { control.run() }
+    }
+
+    private fun showDialog(entry: AlertDialog) {
+        dialog?.dismiss()
+        dialog = entry
+        entry.window?.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        entry.setOnDismissListener { if (dialog === entry) dialog = null }
+        entry.show()
+    }
+
+    private fun showDock(view: View, params: WindowManager.LayoutParams) {
+        dock?.let(manager::removeView)
+        dock = view
+        manager.addView(view, params)
+        view.post {
+            if (dock === view) {
+                clamp(params, view)
+                manager.updateViewLayout(view, params)
+            }
+        }
+    }
+
+    private fun dockParams(width: Int, height: Int): WindowManager.LayoutParams {
+        val area = safe
+        val defaultX = area.right - dp(12)
+        val edge = prefs.getInt("center_x", defaultX)
+        val x = if (edge > area.centerX()) edge - width + dp(24) else edge - dp(24)
+        return params(width, height, x.coerceIn(area.left, (area.right - width).coerceAtLeast(area.left)),
+            prefs.getInt("y", area.top + area.height() / 3).coerceIn(area.top, area.bottom - dp(48)), true)
+    }
+
+    private fun saveDock(params: WindowManager.LayoutParams) {
+        val edge = if (params.x + params.width / 2 > safe.centerX()) params.x + params.width - dp(24)
+            else params.x + dp(24)
+        prefs.edit().putInt("center_x", edge).putInt("y", params.y).apply()
+    }
+
+    private fun params(width: Int, height: Int, x: Int, y: Int, touchable: Boolean) =
+        WindowManager.LayoutParams(width, height, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE), PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.getAbsoluteGravity(Gravity.START, View.LAYOUT_DIRECTION_LTR)
+            setFitInsetsTypes(0)
+            this.x = x
+            this.y = y
+        }
+
+    private fun clamp(params: WindowManager.LayoutParams, view: View) {
+        val area = safe
+        params.x = params.x.coerceIn(area.left, (area.right - view.width).coerceAtLeast(area.left))
+        params.y = params.y.coerceIn(area.top, (area.bottom - view.height).coerceAtLeast(area.top))
+    }
+
+    private fun drag(
+        handle: View,
+        host: View,
+        params: WindowManager.LayoutParams,
+        longClick: Boolean = false,
+        moved: () -> Unit,
+        onMove: () -> Unit = {},
+    ) {
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        var dragged = false
+        var held = false
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        val hold = Runnable { held = true; handle.performLongClick() }
+        handle.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    dragged = false
+                    held = false
+                    if (longClick) handle.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (!held && (dragged || dx * dx + dy * dy > slop * slop)) {
+                        dragged = true
+                        handle.removeCallbacks(hold)
+                        params.x = startX + dx.roundToInt()
+                        params.y = startY + dy.roundToInt()
+                        clamp(params, host)
+                        manager.updateViewLayout(host, params)
+                        onMove()
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    handle.removeCallbacks(hold)
+                    if (dragged) moved() else if (!held) view.performClick()
+                }
+                MotionEvent.ACTION_CANCEL -> handle.removeCallbacks(hold)
+            }
+            true
+        }
+    }
+
+    private fun background(color: Int, radius: Float) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = radius
+    }
+
+    private fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
+
+    private class GestureLayer(context: Context) : FrameLayout(context) {
+        override fun performClick(): Boolean = super.performClick()
+    }
+
+    private class Outline(context: Context) : View(context) {
+        var bounds: Rect? = null
+        var point: Pair<Int, Int>? = null
+        private val outer = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF10282B.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 7f
+        }
+        private val inner = Paint(outer).apply { color = 0xFF76F3DD.toInt(); strokeWidth = 3f }
+        private val location = IntArray(2)
+        private val rect = RectF()
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            getLocationOnScreen(location)
+            bounds?.let {
+                rect.set(it)
+                rect.offset(-location[0].toFloat(), -location[1].toFloat())
+                canvas.drawRoundRect(rect, 6f, 6f, outer)
+                canvas.drawRoundRect(rect, 6f, 6f, inner)
+            }
+            point?.let { (x, y) ->
+                canvas.drawCircle((x - location[0]).toFloat(), (y - location[1]).toFloat(), 8f, outer)
+                canvas.drawCircle((x - location[0]).toFloat(), (y - location[1]).toFloat(), 8f, inner)
+            }
+        }
+    }
+
+    data class Control(
+        val label: String,
+        val description: String = label,
+        val enabled: Boolean = true,
+        val primary: Boolean = false,
+        val run: () -> Unit,
+    )
+
+    data class Mark(val bounds: Rect, val checked: Boolean, val description: String, val toggle: (Int, Int) -> Unit)
+}

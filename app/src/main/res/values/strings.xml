@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Float Tools</string>
-    <string name="widget_screen_description">Add the Float Tools home-screen widget. Defaults: tap once for play/pause, twice for rotate, three times for brightness, four times for browser tabs, or five times for Photos crop; repeat the same taps to hide. Customize each tool below. Leave less than 450 ms between taps.</string>
+    <string name="widget_screen_description">Add the Float Tools home-screen widget. Defaults: tap once for play/pause, twice for rotate, three times for brightness, four times for browser tabs, five times for Photos crop, or six times for Macros. Repeat the same taps to hide. Customize each tool below. Leave less than 450 ms between taps.</string>
+    <string name="macros_widget_title">Macros</string>
+    <string name="macros_widget_description">Record and replay actions across apps. Enable macro accessibility from Permissions.</string>
+    <string name="macro_accessibility_title">Float Tools — macros</string>
+    <string name="macro_accessibility_button">Open macro accessibility settings</string>
+    <string name="macro_accessibility_needed">Enable Float Tools — macros in Accessibility settings.</string>
+    <string name="macro_service_description">While you record or play, Macros reads visible controls and performs your recorded actions. The recorder skips typed text and password fields. Snippets reads the focused field to preserve its text when inserting. Presets and snippets are stored privately on this device. Float Tools has no internet permission.</string>
     <string name="tabs_widget_title">Browser tabs</string>
     <string name="tabs_widget_description">Chrome and Firefox controls. Tap the circle to close a tab; drag it to move. Swipe the rectangle left/right to change tabs and up to open the tab viewer. Enable tab accessibility from Permissions. Disable the separate Tab Bubble service when using this tool to avoid duplicate controls.</string>
     <string name="permissions_title">Permissions</string>

@@ -3,13 +3,13 @@ package com.floatplay.overlay
 import android.content.Context
 
 object ToolSettings {
-    const val MAX_TAPS = 5
+    const val MAX_TAPS = 6
     const val TAP_WINDOW_MS = 450L
     const val DEFAULT_COLOR = 0xFF167D8D.toInt()
 
     val tools = listOf(
         OverlayService.WIDGET_PLAY, OverlayService.WIDGET_ROTATE, OverlayService.WIDGET_BRIGHTNESS,
-        OverlayService.WIDGET_TABS, OverlayService.WIDGET_PHOTOS,
+        OverlayService.WIDGET_TABS, OverlayService.WIDGET_PHOTOS, OverlayService.WIDGET_MACROS,
     )
 
     fun taps(context: Context, tool: String): Int {
@@ -28,6 +28,7 @@ object ToolSettings {
                 taps(context, OverlayService.WIDGET_PLAY), taps(context, OverlayService.WIDGET_ROTATE),
                 taps(context, OverlayService.WIDGET_BRIGHTNESS), taps(context, OverlayService.WIDGET_TABS),
             ))
+            OverlayService.WIDGET_MACROS -> 6
             else -> MAX_TAPS
         }
         return prefs.getInt("${tool}_taps", default).coerceIn(1, MAX_TAPS)
@@ -37,7 +38,11 @@ object ToolSettings {
 
     internal fun defaultPhotosTapCount(used: Set<Int>): Int = listOf(5, 4, 3, 2, 1).first { it !in used }
 
-    fun minSize(tool: String) = if (tool == OverlayService.WIDGET_BRIGHTNESS) 64 else 40
+    fun minSize(tool: String) = when (tool) {
+        OverlayService.WIDGET_BRIGHTNESS -> 64
+        OverlayService.WIDGET_MACROS -> 48
+        else -> 40
+    }
     fun maxSize(tool: String) = if (tool == OverlayService.WIDGET_BRIGHTNESS) 160 else 96
 
     fun size(context: Context, tool: String): Int = prefs(context)
