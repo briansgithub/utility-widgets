@@ -148,6 +148,12 @@ class MainActivity : Activity() {
             R.string.snippets_widget_title -> OverlayService.WIDGET_SNIPPETS
             else -> OverlayService.WIDGET_TABS
         }
+        if (tool == OverlayService.WIDGET_SNIPPETS) {
+            card.addView(Button(this).apply {
+                setText(R.string.snippets_manage)
+                setOnClickListener { startActivity(Intent(this@MainActivity, SnippetsActivity::class.java)) }
+            })
+        }
         addSettings(card, tool)
         root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         return toggle

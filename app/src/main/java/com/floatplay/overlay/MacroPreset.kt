@@ -117,6 +117,7 @@ internal fun macroWebOrigin(address: String): String? {
 internal class MacroStore(context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "macro_presets.json"))
     private val snippetsFile = AtomicFile(File(context.noBackupFilesDir, "macro_snippets.json"))
+    private val prefs = ToolSettings.prefs(context)
 
     fun load(): List<MacroPreset> {
         if (!file.baseFile.exists()) return emptyList()
@@ -149,6 +150,11 @@ internal class MacroStore(context: Context) {
             JSONObject().put("name", it.name).put("text", it.text)
         }))
         write(snippetsFile, root)
+        prefs.edit().putLong(SNIPPETS_REVISION, prefs.getLong(SNIPPETS_REVISION, 0L) + 1L).apply()
+    }
+
+    companion object {
+        const val SNIPPETS_REVISION = "snippets_revision"
     }
 
     private fun write(destination: AtomicFile, root: JSONObject) {

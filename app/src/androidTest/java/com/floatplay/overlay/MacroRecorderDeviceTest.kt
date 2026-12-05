@@ -103,29 +103,81 @@ class MacroRecorderDeviceTest {
             find("Prompt field", editable = true, focused = true)
             activate("Insert Phased plan")
             find("Draft Please develop the plan in a phased approach. When the plan is ready, we will proceed with phase 1")
-            click("Manage snippets")
-            click("Add snippet")
-            setText("Snippet name", "Fixture snippet")
-            setText("Text to insert", "First line\nSecond line")
-            activate("Save")
-            find("Insert Fixture snippet")
-            click("Manage snippets")
-            clickChoice("Fixture snippet")
-            setText("Fixture snippet", "Edited snippet")
-            activate("Save")
-            find("Insert Edited snippet")
-            click("Manage snippets")
-            clickChoice("Edited snippet")
-            activate("Delete")
-            clickChoice("Delete snippet")
-            find("Insert Phased plan")
-            val store = MacroStore(instrumentation.targetContext)
-            val deadline = SystemClock.uptimeMillis() + 3_000L
-            while (store.loadSnippets().any { it.name == "Edited snippet" } && SystemClock.uptimeMillis() < deadline) {
-                SystemClock.sleep(80)
-            }
-            assertTrue(store.loadSnippets().none { it.name == "Edited snippet" })
         }
+    }
+
+    @Test fun managesLabeledSnippetsInTheAppAndInsertsByLabel() {
+        withFixture(macros = false, snippets = false) {
+            val context = instrumentation.targetContext
+            val prefs = ToolSettings.prefs(context)
+            val store = MacroStore(context)
+            val label = "Outline"
+            val text = "First line\nSecond line"
+            shell("am start -W -n ${context.packageName}/.MainActivity")
+            scrollToSnippetSettings()
+            activate("Manage snippets")
+            find("Phased plan", inList = true)
+            activate("Add snippet")
+            setText("Short label", label)
+            setText("Text to insert", text)
+            activate("Save")
+            find(label, inList = true)
+            assertTrue(MacroSnippet(label, text) in store.loadSnippets())
+
+            activate("Done")
+            find("Float Tools")
+            assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+            find("Prompt field")
+            prefs.edit().putBoolean(OverlayService.KEY_SNIPPETS_ENABLED, true).apply()
+            click("Prompt field")
+            if (!find("Prompt field", editable = true).isFocused) activate("Prompt field")
+            activate("Open Snippets")
+            find(label, overlayOnly = true)
+            assertEquals(null, visible(text, overlayOnly = true))
+            activate("Insert $label")
+            find("Draft $text")
+
+            activate("Manage snippets")
+            find(label, inList = true)
+            click(label)
+            find("Edit snippet")
+            setText("Short label", "Edited outline")
+            setText("Text to insert", "New outline body")
+            activate("Save")
+            find("Edited outline", inList = true)
+            activate("Done")
+            find("Prompt field")
+            activate("Open Snippets")
+            find("Insert Edited outline", overlayOnly = true)
+            assertEquals(null, visible("Insert $label", overlayOnly = true))
+
+            activate("Manage snippets")
+            find("Edited outline", inList = true)
+            click("Edited outline")
+            activate("Remove")
+            find("Remove “Edited outline”?")
+            activate("Remove")
+            waitForHidden("Edited outline")
+            activate("Done")
+            find("Prompt field")
+            activate("Open Snippets")
+            find("Insert Phased plan")
+            assertEquals(null, visible("Insert Edited outline", overlayOnly = true))
+            assertTrue(store.loadSnippets().none { it.name in listOf(label, "Edited outline") })
+        }
+    }
+
+    private fun scrollToSnippetSettings() {
+        find("Float Tools", overlayOnly = true)
+        repeat(8) {
+            if (visible("Manage snippets") != null) return
+            val settings = fixtureNodes().firstOrNull { it.className?.toString() == "android.widget.ScrollView" }
+                ?: throw AssertionError("No Float Tools settings list. Visible: " +
+                    fixtureNodes().flatMap(::labels).map(CharSequence::toString).toSet())
+            assertTrue(settings.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+            SystemClock.sleep(300L)
+        }
+        find("Manage snippets")
     }
 
     @Test fun showsAndHidesTheFloatingToolsIndependently() {
@@ -314,7 +366,8 @@ class MacroRecorderDeviceTest {
             (!overlayOnly || node.packageName?.toString() == instrumentation.targetContext.packageName) &&
                 (!inFixture || node.packageName?.toString() == instrumentation.context.packageName) &&
                 (!editable || node.isEditable) && (!focused || node.isFocused) &&
-                labels(node).any { it.toString() == label } &&
+                // Buttons default to all caps, so the exposed text can be "MANAGE SNIPPETS".
+                labels(node).any { it.toString().equals(label, ignoreCase = true) } &&
                 (!inList || generateSequence(node.parent) { it.parent }
                     .any { it.className?.toString() == "android.widget.ListView" })
         }

@@ -7,6 +7,7 @@ import android.annotation.TargetApi
 import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Rect
@@ -32,8 +33,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     private lateinit var batch: MacroBatch
     private lateinit var store: MacroStore
     private var saved = emptyList<MacroPreset>()
-    private var snippets = emptyList<MacroSnippet>()
-    private var snippetsAvailable = true
+    private var snippets: List<MacroSnippet>? = null
     private var snippetsOpen = false
     private var inputComposing = false
     private var storeAvailable = true
@@ -70,12 +70,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             storeAvailable = false
             emptyList()
         }
-        snippets = try {
-            store.loadSnippets()
-        } catch (_: Exception) {
-            snippetsAvailable = false
-            emptyList()
-        }
+        reloadSnippets()
         selected = getSharedPreferences("macro_overlay", MODE_PRIVATE).getString("selected", null)
         playback = MacroPlayback(this, handler, { screen() }, ::showPlayback) { points ->
             overlay.blocksGesture(points) || snippetOverlay.blocksGesture(points)
@@ -93,6 +88,10 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             OverlayService.KEY_MACROS_ENABLED, OverlayService.KEY_SNIPPETS_ENABLED -> sync()
             "macros_size", "macros_color" -> render()
             "snippets_size", "snippets_color" -> renderSnippets()
+            MacroStore.SNIPPETS_REVISION -> {
+                reloadSnippets()
+                if (snippetsOpen) renderSnippets()
+            }
         }
     }
 
@@ -138,6 +137,16 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
 
     override fun onInterrupt() {
         if (active) deactivate()
+    }
+
+    // Android invalidates the overlay window token at unbind, before onDestroy;
+    // stop pending playback callbacks here so none can add a window afterwards.
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (::overlay.isInitialized) {
+            ToolSettings.prefs(this).unregisterOnSharedPreferenceChangeListener(this)
+            deactivate()
+        }
+        return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
@@ -284,16 +293,19 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             snippetOverlay.bubble({ snippetsOpen = true; renderSnippets() }, ::hideAll)
             return
         }
+        val entries = snippets
         val subtitle = when {
-            !snippetsAvailable -> "Saved snippets could not be read."
-            snippets.isEmpty() -> "Add text you use often."
+            entries == null -> getString(R.string.snippets_load_error)
+            entries.isEmpty() -> getString(R.string.snippets_empty)
             else -> null
         }
         snippetOverlay.panel(
             getString(R.string.snippets_widget_title),
             subtitle,
-            listOf(Control("Manage snippets", enabled = snippetsAvailable, run = ::manageSnippets)),
-            snippets.map { snippet -> Control(snippet.name, "Insert ${snippet.name}") { insertSnippet(snippet) } },
+            listOf(Control(getString(R.string.snippets_manage), run = ::manageSnippets)),
+            entries.orEmpty().map { snippet ->
+                Control(snippet.name, getString(R.string.snippets_insert_label, snippet.name)) { insertSnippet(snippet) }
+            },
         ) { snippetsOpen = false; renderSnippets() }
     }
 
@@ -912,28 +924,18 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     }
 
     private fun manageSnippets() {
-        if (!snippetsAvailable) return notice("Saved snippets could not be read.")
-        val current = snippets
-        snippetOverlay.choose("Manage snippets", listOf("Add snippet") + current.map { it.name }) { index ->
-            val existing = current.getOrNull(index - 1)
-            snippetOverlay.editSnippet(existing, save = { snippet ->
-                val newList = current.toMutableList()
-                if (index == 0) newList.add(snippet) else newList[index - 1] = snippet
-                saveSnippets(newList)
-            }, delete = {
-                saveSnippets(current.filterIndexed { position, _ -> position != index - 1 })
-            })
-        }
+        snippetsOpen = false
+        renderSnippets()
+        startActivity(Intent(this, SnippetsActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS))
     }
 
-    private fun saveSnippets(updated: List<MacroSnippet>) {
-        try {
-            store.saveSnippets(updated)
+    private fun reloadSnippets() {
+        snippets = try {
+            store.loadSnippets()
         } catch (_: Exception) {
-            return notice("Could not save snippets.")
+            null
         }
-        snippets = updated
-        renderSnippets()
     }
 
     private fun select(id: String) {

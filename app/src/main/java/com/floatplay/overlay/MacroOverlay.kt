@@ -253,49 +253,6 @@ internal class MacroOverlay(
         }
     }
 
-    fun editSnippet(snippet: MacroSnippet?, save: (MacroSnippet) -> Unit, delete: () -> Unit) {
-        val name = EditText(context).apply {
-            hint = "Snippet name"
-            isSingleLine = true
-            setText(snippet?.name.orEmpty())
-        }
-        val text = EditText(context).apply {
-            hint = "Text to insert"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            minLines = 3
-            maxLines = 7
-            gravity = Gravity.TOP or Gravity.START
-            setText(snippet?.text.orEmpty())
-        }
-        val fields = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), 0, dp(24), 0)
-            addView(name, LinearLayout.LayoutParams(-1, -2))
-            addView(text, LinearLayout.LayoutParams(-1, -2))
-        }
-        val builder = AlertDialog.Builder(context)
-            .setTitle(if (snippet == null) "Add snippet" else "Edit snippet")
-            .setView(fields).setNegativeButton("Cancel", null).setPositiveButton("Save", null)
-        if (snippet != null) builder.setNeutralButton("Delete") { window, _ ->
-            window.dismiss()
-            choose("Delete ${snippet.name}?", listOf("Delete snippet")) { delete() }
-        }
-        val entry = builder.create()
-        showDialog(entry)
-        entry.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val label = name.text.toString().trim()
-            val body = text.text.toString()
-            when {
-                label.isEmpty() || label.length > 64 -> name.error = "Enter 1–64 characters"
-                body.isBlank() -> text.error = "Enter text to insert"
-                else -> {
-                    entry.dismiss()
-                    save(MacroSnippet(label, body))
-                }
-            }
-        }
-    }
-
     fun review(title: String, lines: List<String>, action: String, confirm: () -> Unit) {
         val list = TextView(context).apply {
             text = lines.joinToString("\n\n")
