@@ -2,20 +2,25 @@ package com.floatplay.overlay
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.InputMethod
+import android.annotation.TargetApi
 import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.InputType
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import com.floatplay.overlay.MacroOverlay.Control
 
@@ -29,6 +34,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     private var snippets = emptyList<MacroSnippet>()
     private var snippetsAvailable = true
     private var snippetsOpen = false
+    private var inputComposing = false
     private var storeAvailable = true
     private var selected: String? = null
     private var draft: MacroRecording? = null
@@ -749,15 +755,34 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
         }
     }
 
-    private fun insertSnippet(snippet: MacroSnippet) {
-        val node = screen()?.nodes?.singleOrNull {
+    private fun focusedEditor(frame: MacroScreen): AccessibilityNodeInfo? =
+        frame.nodes.singleOrNull {
             it.info.isFocused && it.info.isEditable && it.info.isEnabled && !it.info.isPassword
-        }?.info ?: return notice("Focus the prompt or text field first.")
+        }?.info
+
+    private fun editorText(node: AccessibilityNodeInfo): String =
+        if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
+
+    private fun insertSnippet(snippet: MacroSnippet) {
+        val frame = screen() ?: return notice("Focus the prompt or text field first.")
+        val node = focusedEditor(frame) ?: return notice("Focus the prompt or text field first.")
+        val original = editorText(node)
+        val insertion = insertMacroSnippet(original, node.textSelectionStart, node.textSelectionEnd, snippet.text)
+        if (frame.scope.browser && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val input = inputMethod
+            val editor = input?.currentInputEditorInfo
+            val connection = input?.currentInputConnection
+            if (editor?.packageName == frame.scope.app && connection != null) {
+                if (passwordEditor(editor)) return notice("Snippets are unavailable in password fields.")
+                if (inputComposing) return notice("Finish the current word before inserting a snippet.")
+                connection.commitText(snippet.text, 1, null)
+                verifySnippetInsertion(frame, node, insertion, appended = false)
+                return
+            }
+        }
         if (node.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }) {
             return notice("This field does not accept text insertion.")
         }
-        val original = if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
-        val insertion = insertMacroSnippet(original, node.textSelectionStart, node.textSelectionEnd, snippet.text)
         val text = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, insertion.text)
         }
@@ -771,7 +796,54 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             }
             node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection)
         }
-        notice(if (insertion.appended) "Snippet added at the end." else "Snippet inserted.")
+        verifySnippetInsertion(frame, node, insertion, insertion.appended)
+    }
+
+    private fun verifySnippetInsertion(
+        original: MacroScreen,
+        node: AccessibilityNodeInfo,
+        insertion: MacroInsertion,
+        appended: Boolean,
+    ) {
+        handler.postDelayed({
+            if (!active) return@postDelayed
+            val current = screen()
+            val editor = current?.takeIf { it.scope.app == original.scope.app && it.windowId == node.windowId }
+                ?.let(::focusedEditor)
+            if (editor != null && editorText(editor) == insertion.text) {
+                notice(if (appended) "Snippet added at the end." else "Snippet inserted.")
+            } else {
+                notice("Check the field. Float Tools could not confirm insertion.")
+            }
+        }, 320L)
+    }
+
+    private fun passwordEditor(editor: EditorInfo): Boolean {
+        val variation = editor.inputType and InputType.TYPE_MASK_VARIATION
+        return when (editor.inputType and InputType.TYPE_MASK_CLASS) {
+            InputType.TYPE_CLASS_TEXT -> variation in setOf(InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)
+            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
+        }
+    }
+
+    @TargetApi(Build.VERSION_CODES.TIRAMISU)
+    override fun onCreateInputMethod(): InputMethod = object : InputMethod(this) {
+        override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+            inputComposing = false
+        }
+
+        override fun onUpdateSelection(
+            oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
+            candidatesStart: Int, candidatesEnd: Int,
+        ) {
+            inputComposing = candidatesStart >= 0 && candidatesEnd > candidatesStart
+        }
+
+        override fun onFinishInput() {
+            inputComposing = false
+        }
     }
 
     private fun manageSnippets() {

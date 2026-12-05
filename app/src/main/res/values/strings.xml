@@ -7,7 +7,7 @@
     <string name="macro_accessibility_title">Float Tools — macros</string>
     <string name="macro_accessibility_button">Open macro accessibility settings</string>
     <string name="macro_accessibility_needed">Enable Float Tools — macros in Accessibility settings.</string>
-    <string name="macro_service_description">While you record or play, Macros reads visible controls and performs your recorded actions. The recorder skips typed text and password fields. Snippets reads the focused field to preserve its text when inserting. Presets and snippets are stored privately on this device. Float Tools has no internet permission.</string>
+    <string name="macro_service_description">While you record or play, Macros reads visible controls and performs your recorded actions. The recorder skips typed text and password fields. Snippets reads the focused field to preserve its text when inserting. In browsers, Snippets can insert through the focused keyboard connection. Presets and snippets are stored privately on this device. Float Tools has no internet permission.</string>
     <string name="tabs_widget_title">Browser tabs</string>
     <string name="tabs_widget_description">Chrome and Firefox controls. Tap the circle to close a tab; drag it to move. Swipe the rectangle left/right to change tabs and up to open the tab viewer. Enable tab accessibility from Permissions. Disable the separate Tab Bubble service when using this tool to avoid duplicate controls.</string>
     <string name="permissions_title">Permissions</string>
