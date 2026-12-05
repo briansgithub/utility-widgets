@@ -94,11 +94,12 @@ class MacroRecorderDeviceTest {
     }
 
     @Test fun insertsSnippetIntoTheExistingPrompt() {
-        withFixture {
+        withFixture(macros = false, snippets = true) {
+            find("Open Snippets", overlayOnly = true)
+            assertEquals(null, visible("Open Macros", overlayOnly = true))
             click("Prompt field")
             if (!find("Prompt field", editable = true).isFocused) activate("Prompt field")
-            click("Open Macros")
-            click("Snippets")
+            click("Open Snippets")
             find("Prompt field", editable = true, focused = true)
             activate("Insert Phased plan")
             find("Draft Please develop the plan in a phased approach. When the plan is ready, we will proceed with phase 1")
@@ -125,6 +126,36 @@ class MacroRecorderDeviceTest {
             }
             assertTrue(store.loadSnippets().none { it.name == "Edited snippet" })
         }
+    }
+
+    @Test fun showsAndHidesTheFloatingToolsIndependently() {
+        withFixture(snippets = true) {
+            val prefs = ToolSettings.prefs(instrumentation.targetContext)
+            find("Open Macros", overlayOnly = true)
+            find("Open Snippets", overlayOnly = true)
+            activate("Open Macros")
+            find("Record", overlayOnly = true)
+            assertEquals(null, visible("Snippets", overlayOnly = true))
+            activate("Open Snippets")
+            find("Insert Phased plan", overlayOnly = true)
+            prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, false).apply()
+            waitForHidden("Record")
+            find("Insert Phased plan", overlayOnly = true)
+
+            prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, true).apply()
+            find("Open Macros", overlayOnly = true)
+            prefs.edit().putBoolean(OverlayService.KEY_SNIPPETS_ENABLED, false).apply()
+            waitForHidden("Insert Phased plan")
+            find("Open Macros", overlayOnly = true)
+        }
+    }
+
+    private fun waitForHidden(label: String) {
+        val deadline = SystemClock.uptimeMillis() + 5_000L
+        while (visible(label, overlayOnly = true) != null && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(80L)
+        }
+        assertEquals(null, visible(label, overlayOnly = true))
     }
 
     @Test fun archivesOnlyTheReviewedRowsAcrossScrollPages() {
@@ -176,7 +207,13 @@ class MacroRecorderDeviceTest {
         throw AssertionError("The fixture did not reach the last page.")
     }
 
-    private fun withFixture(showThreadList: Boolean = false, nonFocusableMenu: Boolean = false, run: () -> Unit) {
+    private fun withFixture(
+        showThreadList: Boolean = false,
+        nonFocusableMenu: Boolean = false,
+        macros: Boolean = true,
+        snippets: Boolean = false,
+        run: () -> Unit,
+    ) {
         val context = instrumentation.targetContext
         automation.serviceInfo = automation.serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -190,9 +227,13 @@ class MacroRecorderDeviceTest {
             shell("settings put secure accessibility_enabled 1")
         }
         val prefs = ToolSettings.prefs(context)
-        val original = prefs.getBoolean(OverlayService.KEY_MACROS_ENABLED, false)
+        val originalMacros = prefs.getBoolean(OverlayService.KEY_MACROS_ENABLED, false)
+        val originalSnippets = prefs.getBoolean(OverlayService.KEY_SNIPPETS_ENABLED, false)
         try {
-            instrumentation.runOnMainSync { prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, false).apply() }
+            instrumentation.runOnMainSync {
+                prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, false)
+                    .putBoolean(OverlayService.KEY_SNIPPETS_ENABLED, false).apply()
+            }
             val fixture = "${instrumentation.context.packageName}/${MacroFixtureActivity::class.java.name}"
             shell("am start -W -n $fixture -f 0x10008000 --ez showThreadList $showThreadList " +
                 "--ez nonFocusableMenu $nonFocusableMenu")
@@ -202,10 +243,12 @@ class MacroRecorderDeviceTest {
                 SystemClock.sleep(100L)
             }
             assertTrue("Macro accessibility service did not bind", MacroAccessibilityService.accessibilityEnabled(context))
-            prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, true).apply()
+            prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, macros)
+                .putBoolean(OverlayService.KEY_SNIPPETS_ENABLED, snippets).apply()
             run()
         } finally {
-            prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, original).apply()
+            prefs.edit().putBoolean(OverlayService.KEY_MACROS_ENABLED, originalMacros)
+                .putBoolean(OverlayService.KEY_SNIPPETS_ENABLED, originalSnippets).apply()
         }
     }
 

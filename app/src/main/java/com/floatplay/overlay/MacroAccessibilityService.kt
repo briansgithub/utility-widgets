@@ -27,6 +27,7 @@ import com.floatplay.overlay.MacroOverlay.Control
 class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSharedPreferenceChangeListener {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var overlay: MacroOverlay
+    private lateinit var snippetOverlay: MacroOverlay
     private lateinit var playback: MacroPlayback
     private lateinit var batch: MacroBatch
     private lateinit var store: MacroStore
@@ -45,7 +46,9 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     private var marking: Marking? = null
     private var runChoice: Choice? = null
     private var runItem: MacroItem? = null
-    private var active = false
+    private var macrosActive = false
+    private var snippetsActive = false
+    private val active get() = macrosActive || snippetsActive
     private var collapsed = true
     private var teaching = false
     private var teachGeneration = 0
@@ -56,7 +59,10 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
 
     override fun onServiceConnected() {
         if (::overlay.isInitialized) return
-        overlay = MacroOverlay(this)
+        overlay = MacroOverlay(this, OverlayService.WIDGET_MACROS)
+        snippetOverlay = MacroOverlay(this, OverlayService.WIDGET_SNIPPETS) {
+            if (marking != null) refreshTargets()
+        }
         store = MacroStore(this)
         saved = try {
             store.load()
@@ -71,7 +77,9 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             emptyList()
         }
         selected = getSharedPreferences("macro_overlay", MODE_PRIVATE).getString("selected", null)
-        playback = MacroPlayback(this, handler, { screen() }, ::showPlayback, overlay::blocksGesture)
+        playback = MacroPlayback(this, handler, { screen() }, ::showPlayback) { points ->
+            overlay.blocksGesture(points) || snippetOverlay.blocksGesture(points)
+        }
         batch = MacroBatch(handler, { screen() }, playback, { line ->
             status = line
             render()
@@ -81,27 +89,50 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     }
 
     override fun onSharedPreferenceChanged(prefs: SharedPreferences?, key: String?) {
-        if (key == OverlayService.KEY_MACROS_ENABLED) sync()
-        else if (active && key in listOf("macros_size", "macros_color")) render()
+        when (key) {
+            OverlayService.KEY_MACROS_ENABLED, OverlayService.KEY_SNIPPETS_ENABLED -> sync()
+            "macros_size", "macros_color" -> render()
+            "snippets_size", "snippets_color" -> renderSnippets()
+        }
     }
 
     private fun sync() {
-        val enabled = ToolSettings.prefs(this).getBoolean(OverlayService.KEY_MACROS_ENABLED, false)
-        if (!enabled || !overlayAllowed()) {
-            if (active) deactivate()
-        } else if (!active) {
-            active = true
-            collapsed = true
-            render()
+        val prefs = ToolSettings.prefs(this)
+        val allowed = overlayAllowed()
+        val macros = allowed && prefs.getBoolean(OverlayService.KEY_MACROS_ENABLED, false)
+        val showSnippets = allowed && prefs.getBoolean(OverlayService.KEY_SNIPPETS_ENABLED, false)
+        if (macros != macrosActive) {
+            macrosActive = macros
+            if (macros) {
+                collapsed = true
+                render()
+            } else {
+                cancelOperations(keepRecording = false)
+                handler.removeCallbacks(refresh)
+                overlay.clear()
+            }
+        }
+        if (showSnippets != snippetsActive) {
+            snippetsActive = showSnippets
+            snippetsOpen = false
+            if (showSnippets) renderSnippets()
+            else {
+                snippetOverlay.clear()
+                if (marking != null) refreshTargets()
+            }
         }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (active) {
+        if (macrosActive) {
             cancelOperations(keepRecording = true)
             overlay.clear()
             render()
+        }
+        if (snippetsActive) {
+            snippetOverlay.clear()
+            renderSnippets()
         }
     }
 
@@ -118,11 +149,13 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     }
 
     private fun deactivate() {
-        active = false
+        macrosActive = false
+        snippetsActive = false
         snippetsOpen = false
         cancelOperations(keepRecording = false)
         handler.removeCallbacks(refresh)
         overlay.clear()
+        snippetOverlay.clear()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -136,6 +169,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             deactivate()
             return
         }
+        if (!macrosActive) return
         val currentCapture = capture
         if (currentCapture != null && aim == null && !teaching && event.eventType in recordableEvents) {
             record(event, currentCapture)
@@ -186,7 +220,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     }
 
     private fun render() {
-        if (!active) return
+        if (!macrosActive) return
         if (collapsed) {
             overlay.bubble({ collapsed = false; render() }, ::hideAll)
             return
@@ -229,10 +263,6 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             selecting != null -> overlay.panel("Mark items", status ?: "Tap the boxes beside rows. Scroll to find more.",
                 listOf(Control("Review (${selecting.items.size})", enabled = selecting.items.isNotEmpty(), primary = true,
                     run = ::reviewBatch), stop))
-            snippetsOpen -> overlay.panel("Snippets", if (snippets.isEmpty()) "Add text you use often." else null,
-                listOf(Control("Manage snippets", run = ::manageSnippets)), snippets.map { snippet ->
-                    Control(snippet.name, "Insert ${snippet.name}") { insertSnippet(snippet) }
-                }) { snippetsOpen = false; render() }
             else -> {
                 val title = if (draft != null) "Unsaved recording" else saved.firstOrNull { it.id == selected }?.name ?: "Macros"
                 val ready = draft != null || saved.any { it.id == selected }
@@ -242,11 +272,29 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
                     Control("Play", enabled = ready, primary = ready, run = { chooseForRun(PlayMode.ONCE) }),
                     Control("Save", enabled = draft != null && storeAvailable, run = ::saveDraft),
                     Control("Presets", enabled = saved.isNotEmpty(), run = ::choosePreset),
-                    Control("Snippets", enabled = snippetsAvailable, run = { snippetsOpen = true; render() }),
                     Control("Options", enabled = ready, run = ::options),
                 )) { collapsed = true; render() }
             }
         }
+    }
+
+    private fun renderSnippets() {
+        if (!snippetsActive) return
+        if (!snippetsOpen) {
+            snippetOverlay.bubble({ snippetsOpen = true; renderSnippets() }, ::hideAll)
+            return
+        }
+        val subtitle = when {
+            !snippetsAvailable -> "Saved snippets could not be read."
+            snippets.isEmpty() -> "Add text you use often."
+            else -> null
+        }
+        snippetOverlay.panel(
+            getString(R.string.snippets_widget_title),
+            subtitle,
+            listOf(Control("Manage snippets", enabled = snippetsAvailable, run = ::manageSnippets)),
+            snippets.map { snippet -> Control(snippet.name, "Insert ${snippet.name}") { insertSnippet(snippet) } },
+        ) { snippetsOpen = false; renderSnippets() }
     }
 
     private fun hideAll() {
@@ -526,7 +574,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     private fun findHit(picking: Aim, frame: MacroScreen): Hit? {
         if (!frame.complete || !picking.binding.matches(frame)) return null
         val (x, y) = overlay.pointerPoint() ?: return null
-        if (overlay.dockBounds()?.contains(x, y) == true) return null
+        if (overlay.dockBounds()?.contains(x, y) == true || snippetOverlay.dockBounds()?.contains(x, y) == true) return null
         if (picking.nodePicker) {
             val hit = frame.at(x, y)?.parentsAndSelf()?.firstOrNull { it.selector.identifiable } ?: return null
             return Hit(hit, null)
@@ -698,11 +746,11 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             return
         }
         val rows = frame.rows(recording.itemShape, list, recording.itemDepth)
-        val dock = overlay.dockBounds()
+        val docks = listOfNotNull(overlay.dockBounds(), snippetOverlay.dockBounds())
         val positions = rows.mapNotNull { row ->
             val identity = row.identity
             val bounds = Rect(row.node.bounds)
-            if (!bounds.intersect(list.bounds) || (dock != null && Rect.intersects(dock, bounds)) ||
+            if (!bounds.intersect(list.bounds) || docks.any { Rect.intersects(it, bounds) } ||
                 rows.count { identity.matches(it.identity) } != 1) return@mapNotNull null
             val checked = selecting.items.any(identity::matches)
             MacroOverlay.Mark(bounds, checked, "${if (checked) "Unmark" else "Mark"} ${identity.title}") { x, y ->
@@ -779,6 +827,8 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
         if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
 
     private fun insertSnippet(snippet: MacroSnippet) {
+        if (!snippetsActive) return
+        if (playback.active || runningBatch) return notice("Stop playback before inserting a snippet.")
         val frame = screen(includePopup = false) ?: return notice("Focus the prompt or text field first.")
         val node = focusedEditor(frame) ?: return notice("Focus the prompt or text field first.")
         val original = editorText(node)
@@ -821,7 +871,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
         appended: Boolean,
     ) {
         handler.postDelayed({
-            if (!active) return@postDelayed
+            if (!snippetsActive) return@postDelayed
             val current = screen(includePopup = false)
             val editor = current?.takeIf { it.scope.app == original.scope.app && it.windowId == node.windowId }
                 ?.let(::focusedEditor)
@@ -864,9 +914,9 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     private fun manageSnippets() {
         if (!snippetsAvailable) return notice("Saved snippets could not be read.")
         val current = snippets
-        overlay.choose("Manage snippets", listOf("Add snippet") + current.map { it.name }) { index ->
+        snippetOverlay.choose("Manage snippets", listOf("Add snippet") + current.map { it.name }) { index ->
             val existing = current.getOrNull(index - 1)
-            overlay.editSnippet(existing, save = { snippet ->
+            snippetOverlay.editSnippet(existing, save = { snippet ->
                 val newList = current.toMutableList()
                 if (index == 0) newList.add(snippet) else newList[index - 1] = snippet
                 saveSnippets(newList)
@@ -883,7 +933,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             return notice("Could not save snippets.")
         }
         snippets = updated
-        render()
+        renderSnippets()
     }
 
     private fun select(id: String) {

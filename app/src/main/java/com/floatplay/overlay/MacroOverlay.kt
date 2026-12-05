@@ -24,10 +24,15 @@ import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.roundToInt
 
-internal class MacroOverlay(private val context: Context) {
+internal class MacroOverlay(
+    private val context: Context,
+    private val tool: String,
+    private val onDockChanged: () -> Unit = {},
+) {
     private val manager = context.getSystemService(WindowManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
-    private val prefs = context.getSharedPreferences("macro_overlay", Context.MODE_PRIVATE)
+    private val isSnippets = tool == OverlayService.WIDGET_SNIPPETS
+    private val prefs = context.getSharedPreferences(if (isSnippets) "snippets_overlay" else "macro_overlay", Context.MODE_PRIVATE)
     private var dock: View? = null
     private var pointer: Button? = null
     private var outline: Outline? = null
@@ -35,7 +40,7 @@ internal class MacroOverlay(private val context: Context) {
     private var capture: View? = null
     private val markers = mutableListOf<View>()
     private var pendingChoice: Runnable? = null
-    private val accent get() = ToolSettings.color(context, OverlayService.WIDGET_MACROS)
+    private val accent get() = ToolSettings.color(context, tool)
     private val accentText get() = if (Color.luminance(accent) > 0.48f) 0xFF10151C.toInt() else Color.WHITE
     private val screen get() = manager.currentWindowMetrics.bounds
     private val safe get() = Rect(screen).apply {
@@ -48,11 +53,11 @@ internal class MacroOverlay(private val context: Context) {
     }
 
     fun bubble(open: () -> Unit, hideAll: () -> Unit) {
-        val size = dp(ToolSettings.size(context, OverlayService.WIDGET_MACROS))
+        val size = dp(ToolSettings.size(context, tool))
         val params = dockParams(size, size)
         val button = Button(context).apply {
-            text = "●▶"
-            contentDescription = "Open Macros"
+            text = if (isSnippets) "Aa" else "●▶"
+            contentDescription = context.getString(if (isSnippets) R.string.macro_service_open_snippets else R.string.macro_service_open_macros)
             textSize = 17f
             isAllCaps = false
             setTextColor(accentText)
@@ -89,7 +94,10 @@ internal class MacroOverlay(private val context: Context) {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
-        if (close != null) header.addView(button(Control("×", "Collapse Macros", run = close)), LinearLayout.LayoutParams(dp(48), dp(48)))
+        if (close != null) {
+            val description = context.getString(if (isSnippets) R.string.macro_service_close_snippets else R.string.macro_service_close_macros)
+            header.addView(button(Control("×", description, run = close)), LinearLayout.LayoutParams(dp(48), dp(48)))
+        }
         host.addView(header)
         if (!description.isNullOrBlank()) host.addView(TextView(context).apply {
             text = description
@@ -409,23 +417,26 @@ internal class MacroOverlay(private val context: Context) {
             if (dock === view) {
                 clamp(params, view)
                 manager.updateViewLayout(view, params)
+                view.post { if (dock === view) onDockChanged() }
             }
         }
     }
 
     private fun dockParams(width: Int, height: Int): WindowManager.LayoutParams {
         val area = safe
-        val defaultX = area.right - dp(12)
+        val defaultX = if (isSnippets) area.left + dp(12) else area.right - dp(12)
+        val defaultY = area.top + area.height() * (if (isSnippets) 2 else 1) / 3
         val edge = prefs.getInt("center_x", defaultX)
         val x = if (edge > area.centerX()) edge - width + dp(24) else edge - dp(24)
         return params(width, height, x.coerceIn(area.left, (area.right - width).coerceAtLeast(area.left)),
-            prefs.getInt("y", area.top + area.height() / 3).coerceIn(area.top, area.bottom - dp(48)), true)
+            prefs.getInt("y", defaultY).coerceIn(area.top, (area.bottom - dp(48)).coerceAtLeast(area.top)), true)
     }
 
     private fun saveDock(params: WindowManager.LayoutParams) {
         val edge = if (params.x + params.width / 2 > safe.centerX()) params.x + params.width - dp(24)
             else params.x + dp(24)
         prefs.edit().putInt("center_x", edge).putInt("y", params.y).apply()
+        dock?.post { onDockChanged() }
     }
 
     private fun params(width: Int, height: Int, x: Int, y: Int, touchable: Boolean) =
