@@ -2,17 +2,26 @@ package com.floatplay.overlay;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.PopupMenu;
 import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 public final class MacroFixtureActivity extends Activity {
     private int archives;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (getIntent().getBooleanExtra("showThreadList", false)) {
+            showThreadList();
+            return;
+        }
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(16, 150, 16, 0);
@@ -52,6 +61,37 @@ public final class MacroFixtureActivity extends Activity {
         root.addView(prompt);
         root.setFocusableInTouchMode(true);
         root.requestFocus();
+        setContentView(root);
+    }
+
+    private void showThreadList() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(16, 150, 16, 0);
+        TextView count = new TextView(this);
+        count.setText("Archives: 0");
+        root.addView(count);
+        TextView history = new TextView(this);
+        root.addView(history);
+
+        List<String> threads = new ArrayList<>();
+        for (int index = 1; index <= 40; index++) {
+            threads.add(String.format(Locale.ROOT, "Thread %02d", index));
+        }
+        List<String> archived = new ArrayList<>();
+        ListView list = new ListView(this);
+        list.setId(android.R.id.list);
+        list.setContentDescription("Fixture threads");
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, threads);
+        list.setAdapter(adapter);
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            String thread = adapter.getItem(position);
+            archived.add(thread);
+            adapter.remove(thread);
+            count.setText("Archives: " + archived.size());
+            history.setText(String.join(", ", archived));
+        });
+        root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
     }
 }

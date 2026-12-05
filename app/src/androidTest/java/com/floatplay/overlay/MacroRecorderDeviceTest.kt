@@ -114,7 +114,53 @@ class MacroRecorderDeviceTest {
         }
     }
 
-    private fun withFixture(run: () -> Unit) {
+    @Test fun archivesOnlyTheReviewedRowsAcrossScrollPages() {
+        withFixture(showThreadList = true) {
+            click("Open Macros")
+            click("Record")
+            clickChoice("Item I point at")
+            aimAt("Thread 02")
+            find("Perform the actions in the app.")
+            click("Teach tap")
+            aimAt("Thread 02")
+            find("Archives: 1")
+            find("● Recording · 1 step")
+            activate("Stop")
+            activate("Done")
+            activate("Options")
+            clickChoice("Mark items")
+            activate("Mark Thread 01")
+            activate("Mark Thread 03")
+            find("Review (2)")
+            scrollToBottom()
+            activate("Mark Thread 40")
+            activate("Review (3)")
+            clickChoice("Remove · Thread 03")
+            clickChoice("Run 2 marked")
+            find("2 of 2 verified. Batch complete.", timeoutMs = 18_000L)
+            find("Thread 02, Thread 01, Thread 40")
+        }
+    }
+
+    private fun aimAt(label: String) {
+        val target = bounds(find(label))
+        val handle = "Run or select the highlighted target"
+        val pointer = bounds(find(handle))
+        val offset = 18 * instrumentation.targetContext.resources.displayMetrics.density
+        drag(pointer.exactCenterX(), pointer.exactCenterY(), target.exactCenterX(),
+            target.exactCenterY() + pointer.height() / 2f + offset)
+        click(handle)
+    }
+
+    private fun scrollToBottom() {
+        repeat(8) {
+            if (!find("Fixture threads").performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return
+            SystemClock.sleep(450L)
+        }
+        throw AssertionError("The fixture did not reach the last page.")
+    }
+
+    private fun withFixture(showThreadList: Boolean = false, run: () -> Unit) {
         val context = instrumentation.targetContext
         automation.serviceInfo = automation.serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -130,7 +176,9 @@ class MacroRecorderDeviceTest {
         val prefs = ToolSettings.prefs(context)
         val original = prefs.getBoolean(OverlayService.KEY_MACROS_ENABLED, false)
         context.startActivity(Intent().setComponent(ComponentName(instrumentation.context.packageName,
-            MacroFixtureActivity::class.java.name)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            MacroFixtureActivity::class.java.name))
+            .putExtra("showThreadList", showThreadList)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         try {
             find("Archives: 0")
             val ready = SystemClock.uptimeMillis() + 8_000L
@@ -190,8 +238,8 @@ class MacroRecorderDeviceTest {
 
     private fun bounds(node: AccessibilityNodeInfo) = android.graphics.Rect().also(node::getBoundsInScreen)
 
-    private fun find(label: String, editable: Boolean = false, inList: Boolean = false): AccessibilityNodeInfo {
-        val deadline = SystemClock.uptimeMillis() + 6_000
+    private fun find(label: String, editable: Boolean = false, inList: Boolean = false, timeoutMs: Long = 6_000L): AccessibilityNodeInfo {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
         val seen = linkedSetOf<String>()
         do {
             for (window in automation.windows) {
