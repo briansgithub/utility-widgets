@@ -93,3 +93,9 @@ No phone interaction was performed during publication. The existing device-test 
 ## Retired standalone project cleanup
 
 Removed the tracked `standalone-tab-bubble/` copy, its ignored local build files, and the original `C:\Users\user1\Desktop\Projects\tab-bubble` folder, including temporary captures, APKs and task helpers, after explicit user authorization. Cleanup targets were resolved and checked to remain inside `C:\Users\user1\Desktop\Projects` before recursive removal. Float Tools' source and packaged builds were retained. Only standalone files and documentation changed, so application tests were not rerun; the existing passing Float Tools build/test results above still apply. The Pixel was disconnected, so no phone apps or settings were changed during cleanup.
+
+## Fullscreen video
+
+A maximized video (for example YouTube in Chrome or Firefox) hides the browser toolbar, so the close circle, tab swipe and swipe-up viewer couldn't find their native controls. When an action can't find the toolbar and the status bar is hidden (browsers only hide it for page fullscreen), the service now presses Back once, which leaves fullscreen. It waits up to 2 s for the toolbar to return and settle for 250 ms, then runs the original action. The widget is dimmed and ignores touches while it waits, and the wait is cancelled if another app comes forward. Back is never pressed while the status bar is visible, so a toolbar that is only scrolled away still shows the existing message instead of navigating the page.
+
+Validation: `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --console=plain` passed (50 JUnit tests, zero failures; no new lint findings in the service). Not exercised on a phone by the agent.
