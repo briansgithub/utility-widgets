@@ -35,6 +35,8 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     private var saved = emptyList<MacroPreset>()
     private var snippets: List<MacroSnippet>? = null
     private var inputComposing = false
+    private var inputSelStart = -1
+    private var inputSelEnd = -1
     private var storeAvailable = true
     private var selected: String? = null
     private var draft: MacroRecording? = null
@@ -831,19 +833,22 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
         val frame = screen(includePopup = false) ?: return notice("Focus the prompt or text field first.")
         val node = focusedEditor(frame) ?: return notice("Focus the prompt or text field first.")
         val original = editorText(node)
-        val insertion = insertMacroSnippet(original, node.textSelectionStart, node.textSelectionEnd, snippet.text)
-        if (frame.scope.browser && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val input = inputMethod
             val editor = input?.currentInputEditorInfo
             val connection = input?.currentInputConnection
             if (editor?.packageName == frame.scope.app && connection != null) {
                 if (passwordEditor(editor)) return notice("Snippets are unavailable in password fields.")
                 if (inputComposing) return notice("Finish the current word before inserting a snippet.")
+                val selStart = if (inputSelStart >= 0) inputSelStart else node.textSelectionStart
+                val selEnd = if (inputSelEnd >= 0) inputSelEnd else node.textSelectionEnd
+                val imeInsertion = insertMacroSnippet(original, selStart, selEnd, snippet.text)
                 connection.commitText(snippet.text, 1, null)
-                verifySnippetInsertion(frame, node, insertion, appended = false)
+                verifySnippetInsertion(frame, node, imeInsertion, appended = false)
                 return
             }
         }
+        val insertion = insertMacroSnippet(original, node.textSelectionStart, node.textSelectionEnd, snippet.text)
         if (node.actionList.none { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }) {
             return notice("This field does not accept text insertion.")
         }
@@ -896,6 +901,8 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     override fun onCreateInputMethod(): InputMethod = object : InputMethod(this) {
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
             inputComposing = false
+            inputSelStart = attribute.initialSelStart
+            inputSelEnd = attribute.initialSelEnd
         }
 
         override fun onUpdateSelection(
@@ -903,10 +910,14 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             candidatesStart: Int, candidatesEnd: Int,
         ) {
             inputComposing = candidatesStart >= 0 && candidatesEnd > candidatesStart
+            inputSelStart = newSelStart
+            inputSelEnd = newSelEnd
         }
 
         override fun onFinishInput() {
             inputComposing = false
+            inputSelStart = -1
+            inputSelEnd = -1
         }
     }
 

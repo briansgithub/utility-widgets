@@ -199,16 +199,17 @@ class MacroRecorderDeviceTest {
         }
     }
 
-    @Test fun draggingTheSnippetsBubbleSnapsToAnEdgeWithoutOpeningSpokes() {
+    @Test fun draggingTheSnippetsBubbleMovesItWithoutOpeningSpokes() {
         withFixture(macros = false, snippets = true) {
             val width = instrumentation.targetContext.resources.displayMetrics.widthPixels
             val start = bounds(find("Open Snippets", overlayOnly = true))
-            drag(start.exactCenterX(), start.exactCenterY(), width * 0.7f, start.exactCenterY() + 120f)
-            awaitBubble { it.right >= width - 2 }
+            val targetX = width * 0.5f
+            drag(start.exactCenterX(), start.exactCenterY(), targetX, start.exactCenterY() + 120f)
+            awaitBubble { kotlin.math.abs(it.exactCenterX() - targetX) < width * 0.15f }
             assertEquals(null, visible("Insert Phased plan", overlayOnly = true))
             val moved = bounds(find("Open Snippets", overlayOnly = true))
             drag(moved.exactCenterX(), moved.exactCenterY(), width * 0.3f, moved.exactCenterY() - 120f)
-            awaitBubble { it.left <= 2 }
+            awaitBubble { kotlin.math.abs(it.exactCenterX() - width * 0.3f) < width * 0.15f }
             assertEquals(null, visible("Insert Phased plan", overlayOnly = true))
         }
     }

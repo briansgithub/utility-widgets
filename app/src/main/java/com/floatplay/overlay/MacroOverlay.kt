@@ -1,8 +1,5 @@
 package com.floatplay.overlay
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
 import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
@@ -12,6 +9,7 @@ import android.graphics.PixelFormat
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
@@ -20,6 +18,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
@@ -46,7 +45,6 @@ internal class MacroOverlay(
     private val markers = mutableListOf<View>()
     private var pendingChoice: Runnable? = null
     private val wheel = SnippetWheel(context, manager)
-    private var snap: ValueAnimator? = null
     private val accent get() = ToolSettings.color(context, tool)
     private val accentText get() = if (Color.luminance(accent) > 0.48f) 0xFF10151C.toInt() else Color.WHITE
     private val screen get() = manager.currentWindowMetrics.bounds
@@ -79,21 +77,38 @@ internal class MacroOverlay(
     }
 
     /**
-     * Minimal Snippets bubble: drag to move (snaps to the nearest side edge), hold and slide to a
+     * Minimal Snippets bubble: drag to move anywhere on screen, hold and slide to a
      * spoke to insert it, or tap to show the spokes and tap one.
      */
     fun snippetBubble(spokes: () -> List<SnippetWheel.Spoke>) {
-        val size = dp(ToolSettings.size(context, tool))
+        val sizeDp = ToolSettings.size(context, tool)
+        val size = dp(sizeDp)
         val params = dockParams(size, size)
         val button = Button(context).apply {
             text = "Aa"
             contentDescription = context.getString(R.string.macro_service_open_snippets)
-            textSize = 14f
+            textSize = (sizeDp * 0.32f).coerceIn(13f, 20f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            letterSpacing = -0.02f
+            includeFontPadding = false
+            gravity = Gravity.CENTER
             isAllCaps = false
             setTextColor(accentText)
             setPadding(0, 0, 0, 0)
-            background = background(accent, size.toFloat() / 2)
+            stateListAnimator = null
+            elevation = dp(4).toFloat()
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            background = bubbleBackground(accent, size.toFloat() / 2)
             alpha = IDLE_ALPHA
+        }
+        fun settle(active: Boolean, scale: Float = 1f) {
+            button.animate().cancel()
+            button.animate()
+                .alpha(if (active) 1f else IDLE_ALPHA)
+                .scaleX(scale)
+                .scaleY(scale)
+                .setDuration(if (active) 80 else 180)
+                .start()
         }
         fun center(): PointF {
             val xy = IntArray(2).also(button::getLocationOnScreen)
@@ -113,6 +128,7 @@ internal class MacroOverlay(
         val hold = Runnable {
             held = true
             button.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            button.animate().scaleX(1.06f).scaleY(1.06f).setDuration(100).start()
             open(sticky = false)
         }
         button.setOnTouchListener { view, event ->
@@ -124,15 +140,15 @@ internal class MacroOverlay(
                     startY = params.y
                     dragged = false
                     held = false
-                    snap?.cancel()
-                    view.alpha = 1f
-                    view.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+                    settle(active = true, scale = 0.94f)
+                    view.postDelayed(hold, HOLD_DELAY_MS)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downX
                     val dy = event.rawY - downY
                     if (held) wheel.track(event.rawX, event.rawY)
                     else if (dragged || dx * dx + dy * dy > slop * slop) {
+                        if (!dragged) button.animate().scaleX(1.04f).scaleY(1.04f).setDuration(80).start()
                         dragged = true
                         view.removeCallbacks(hold)
                         params.x = startX + dx.roundToInt()
@@ -143,16 +159,16 @@ internal class MacroOverlay(
                 }
                 MotionEvent.ACTION_UP -> {
                     view.removeCallbacks(hold)
-                    view.alpha = IDLE_ALPHA
+                    settle(active = false, scale = 1f)
                     when {
                         held -> wheel.release(event.rawX, event.rawY)
-                        dragged -> snapToEdge(view, params)
+                        dragged -> saveDock(params)
                         else -> view.performClick()
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     view.removeCallbacks(hold)
-                    view.alpha = IDLE_ALPHA
+                    settle(active = false, scale = 1f)
                     if (held) wheel.dismiss()
                 }
             }
@@ -167,26 +183,6 @@ internal class MacroOverlay(
     private fun excludeEdgeGestures(view: View) {
         view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height))
-        }
-    }
-
-    private fun snapToEdge(view: View, params: WindowManager.LayoutParams) {
-        val area = safe
-        val target = if (params.x + view.width / 2 > area.centerX()) area.right - view.width else area.left
-        snap?.cancel()
-        snap = ValueAnimator.ofInt(params.x, target).apply {
-            duration = 160
-            addUpdateListener {
-                if (dock !== view) return@addUpdateListener cancel()
-                params.x = it.animatedValue as Int
-                manager.updateViewLayout(view, params)
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    if (dock === view) saveDock(params)
-                }
-            })
-            start()
         }
     }
 
@@ -447,8 +443,6 @@ internal class MacroOverlay(
     }
 
     fun clear() {
-        snap?.cancel()
-        snap = null
         wheel.dismiss()
         pendingChoice?.let(handler::removeCallbacks)
         pendingChoice = null
@@ -589,6 +583,13 @@ internal class MacroOverlay(
         cornerRadius = radius
     }
 
+    private fun bubbleBackground(color: Int, radius: Float) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = radius
+        val rim = if (Color.luminance(color) > 0.48f) 0x33000000 else 0x4DFFFFFF
+        setStroke(dp(1).coerceAtLeast(1), rim)
+    }
+
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
 
     private class GestureLayer(context: Context) : FrameLayout(context) {
@@ -625,6 +626,7 @@ internal class MacroOverlay(
 
     companion object {
         private const val IDLE_ALPHA = 0.55f
+        private const val HOLD_DELAY_MS = 200L
     }
 
     data class Control(

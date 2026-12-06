@@ -7,13 +7,15 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.PointF
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.TextView
 import kotlin.math.atan2
@@ -53,29 +55,36 @@ internal class SnippetWheel(private val context: Context, private val manager: W
         this.accentText = accentText
         highlighted = -1
         val view = Layer(context).apply {
-            setBackgroundColor(if (sticky) 0x1F000000 else 0x29000000)
+            setBackgroundColor(if (sticky) 0x24000000 else 0x33000000)
+            alpha = 0f
             setOnClickListener { dismiss() }
         }
         spokes.forEachIndexed { index, spoke ->
+            val height = dp(if (spoke.secondary) 34 else 38)
             val chip = TextView(context).apply {
                 text = spoke.label
                 contentDescription = spoke.description
-                textSize = if (spoke.secondary) 12f else 14f
-                maxWidth = dp(168)
+                textSize = if (spoke.secondary) 12f else 13.5f
+                typeface = Typeface.create(if (spoke.secondary) "sans-serif" else "sans-serif-medium", Typeface.NORMAL)
+                includeFontPadding = false
+                letterSpacing = if (spoke.secondary) 0.01f else -0.01f
+                maxWidth = dp(176)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER
-                minHeight = dp(40)
-                minWidth = dp(56)
-                setPadding(dp(14), 0, dp(14), 0)
+                minHeight = height
+                minWidth = dp(if (spoke.secondary) 64 else 56)
+                setPadding(dp(if (spoke.secondary) 13 else 16), 0, dp(if (spoke.secondary) 13 else 16), 0)
+                outlineProvider = ViewOutlineProvider.BACKGROUND
+                elevation = dp(if (spoke.secondary) 3 else 4).toFloat()
                 alpha = 0f
                 isClickable = true
                 setOnClickListener { choose(index) }
             }
             chips += chip
-            view.addView(chip, FrameLayout.LayoutParams(-2, dp(40)))
+            view.addView(chip, FrameLayout.LayoutParams(-2, height))
         }
-        style()
+        style(animate = false)
         val params = WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             // Touchable in both modes: a hold gesture already in progress stays with the bubble
             // window, and Android leaves untouchable windows out of the accessibility tree.
@@ -87,6 +96,7 @@ internal class SnippetWheel(private val context: Context, private val manager: W
         }
         layer = view
         manager.addView(view, params)
+        view.animate().alpha(1f).setDuration(110).start()
         view.post { if (layer === view) place(view, area) }
     }
 
@@ -98,7 +108,7 @@ internal class SnippetWheel(private val context: Context, private val manager: W
         if (next == highlighted) return
         highlighted = next
         if (next >= 0) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        style()
+        style(animate = true)
         view.invalidate()
     }
 
@@ -124,52 +134,86 @@ internal class SnippetWheel(private val context: Context, private val manager: W
     private fun place(view: Layer, area: Rect) {
         val origin = IntArray(2).also(view::getLocationOnScreen)
         val n = chips.size
+        val pad = dp(10)
         // Fan the spokes toward the middle of the screen; a bubble on an edge gets a half circle.
         val base = atan2(area.exactCenterY() - center.y, area.exactCenterX() - center.x).toDouble()
         val maxSweep = Math.toRadians(if (n > 6) 170.0 else 150.0)
-        val spacing = dp(48).toDouble()
-        val radius = max(dp(104).toDouble(), if (n > 1) (n - 1) * spacing / maxSweep else 0.0)
+        val spacing = dp(50).toDouble()
+        val radius = max(dp(108).toDouble(), if (n > 1) (n - 1) * spacing / maxSweep else 0.0)
         val sweep = if (n > 1) min(maxSweep, (n - 1) * spacing / radius) else 0.0
         val angles = List(n) { base - sweep / 2 + if (n > 1) it * sweep / (n - 1) else 0.0 }
             .let { if (cos(base) < 0) it.reversed() else it }
+        val interpolator = DecelerateInterpolator(2.2f)
         chipCenters.clear()
         chips.forEachIndexed { index, chip ->
             val angle = angles[index]
             val tipX = center.x + radius * cos(angle)
             val tipY = center.y + radius * sin(angle)
             // Anchor the chip's inner edge on the spoke tip so labels read outward from the bubble.
-            val left = (tipX - chip.width * (1 - cos(angle)) / 2).roundToInt()
-                .coerceIn(area.left, max(area.left, area.right - chip.width))
-            val top = (tipY - chip.height * (1 - sin(angle)) / 2).roundToInt()
-                .coerceIn(area.top, max(area.top, area.bottom - chip.height))
-            chip.translationX = (left - origin[0]).toFloat()
-            chip.translationY = (top - origin[1]).toFloat()
+            val minLeft = area.left + pad
+            val maxLeft = max(minLeft, area.right - pad - chip.width)
+            val minTop = area.top + pad
+            val maxTop = max(minTop, area.bottom - pad - chip.height)
+            val left = (tipX - chip.width * (1 - cos(angle)) / 2).roundToInt().coerceIn(minLeft, maxLeft)
+            val top = (tipY - chip.height * (1 - sin(angle)) / 2).roundToInt().coerceIn(minTop, maxTop)
+            val finalX = (left - origin[0]).toFloat()
+            val finalY = (top - origin[1]).toFloat()
+            val hubX = center.x - origin[0] - chip.width / 2f
+            val hubY = center.y - origin[1] - chip.height / 2f
+            chip.translationX = finalX + (hubX - finalX) * 0.28f
+            chip.translationY = finalY + (hubY - finalY) * 0.28f
+            chip.scaleX = 0.84f
+            chip.scaleY = 0.84f
             chipCenters += PointF(left + chip.width / 2f, top + chip.height / 2f)
-            chip.animate().alpha(1f).setDuration(90).start()
+            chip.animate()
+                .translationX(finalX)
+                .translationY(finalY)
+                .scaleX(1f)
+                .scaleY(1f)
+                .alpha(1f)
+                .setStartDelay((index * 10L).coerceAtMost(60L))
+                .setDuration(140)
+                .setInterpolator(interpolator)
+                .start()
         }
         view.origin = PointF(origin[0].toFloat(), origin[1].toFloat())
         view.invalidate()
     }
 
-    private fun style() {
+    private fun style(animate: Boolean) {
+        val accentRim = if (Color.luminance(accent) > 0.48f) 0x33000000 else 0x59FFFFFF
+        val stroke = dp(1).coerceAtLeast(1)
         chips.forEachIndexed { index, chip ->
             val selected = index == highlighted
             val secondary = spokes[index].secondary
-            chip.setTextColor(if (selected) accentText else if (secondary) 0xFFC8D4E0.toInt() else Color.WHITE)
+            chip.setTextColor(if (selected) accentText else if (secondary) 0xFFB8C7D6.toInt() else 0xFFF4F7FA.toInt())
             chip.background = GradientDrawable().apply {
-                setColor(if (selected) accent else if (secondary) 0xE6202B35.toInt() else 0xF0344450.toInt())
-                cornerRadius = dp(20).toFloat()
+                setColor(if (selected) accent else if (secondary) 0xE0161E26.toInt() else 0xF21E2832.toInt())
+                cornerRadius = dp(if (secondary) 17 else 19).toFloat()
+                setStroke(stroke, if (selected) accentRim else if (secondary) 0x1FFFFFFF else 0x2EFFFFFF)
             }
-            chip.scaleX = if (selected) 1.08f else 1f
-            chip.scaleY = chip.scaleX
+            chip.elevation = dp(if (selected) 8 else if (secondary) 3 else 4).toFloat()
+            if (animate) {
+                val targetScale = if (selected) 1.07f else if (highlighted >= 0) 0.97f else 1f
+                val targetAlpha = if (selected || highlighted < 0) 1f else 0.78f
+                chip.animate().scaleX(targetScale).scaleY(targetScale).alpha(targetAlpha).setDuration(80).start()
+            }
         }
     }
 
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
 
+    private fun dpF(value: Float) = value * context.resources.displayMetrics.density
+
     private inner class Layer(context: Context) : FrameLayout(context) {
         var origin: PointF? = null
-        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = dp(2).toFloat(); strokeCap = Paint.Cap.ROUND }
+        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+        private val hubFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val hubStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dpF(1.25f)
+        }
+        private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
         init { setWillNotDraw(false) }
 
@@ -178,9 +222,34 @@ internal class SnippetWheel(private val context: Context, private val manager: W
             val offset = origin ?: return
             val cx = center.x - offset.x
             val cy = center.y - offset.y
+            val hubR = dpF(26f)
+
+            hubFill.color = if (highlighted >= 0) 0x0DFFFFFF else 0x1AFFFFFF
+            hubStroke.color = if (highlighted >= 0) 0x2EFFFFFF else 0x45FFFFFF
+            canvas.drawCircle(cx, cy, hubR, hubFill)
+            canvas.drawCircle(cx, cy, hubR, hubStroke)
+
             chipCenters.forEachIndexed { index, point ->
-                line.color = if (index == highlighted) accent else 0x66FFFFFF
-                canvas.drawLine(cx, cy, point.x - offset.x, point.y - offset.y, line)
+                val px = point.x - offset.x
+                val py = point.y - offset.y
+                val dx = px - cx
+                val dy = py - cy
+                val dist = hypot(dx, dy)
+                if (dist <= hubR) return@forEachIndexed
+                val sx = cx + dx / dist * hubR
+                val sy = cy + dy / dist * hubR
+                val selected = index == highlighted
+                line.strokeWidth = dpF(if (selected) 2.5f else 1.25f)
+                line.color = when {
+                    selected -> accent
+                    highlighted >= 0 -> 0x24FFFFFF
+                    else -> 0x42FFFFFF
+                }
+                canvas.drawLine(sx, sy, px, py, line)
+                if (selected) {
+                    dot.color = accent
+                    canvas.drawCircle(sx, sy, dpF(3.2f), dot)
+                }
             }
         }
 
