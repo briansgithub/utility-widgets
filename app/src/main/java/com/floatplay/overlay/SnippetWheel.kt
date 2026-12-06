@@ -13,10 +13,12 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -43,12 +45,17 @@ internal class SnippetWheel(
         val description: String,
         val secondary: Boolean = false,
         val icon: Int = 0,
+        /** Icon-only round button (no label) filled with this colour while not highlighted; 0 uses the default chip fill. */
+        val fill: Int = 0,
+        val iconOnly: Boolean = false,
+        /** Shows an on/off dot on an icon-only button; null hides it. */
+        val enabled: Boolean? = null,
         val run: () -> Unit,
     )
 
     private var layer: Layer? = null
     private var spokes = emptyList<Spoke>()
-    private val chips = mutableListOf<TextView>()
+    private val chips = mutableListOf<View>()
     private val chipCenters = mutableListOf<PointF>()
     private var center = PointF()
     private var highlighted = -1
@@ -72,7 +79,18 @@ internal class SnippetWheel(
         }
         spokes.forEachIndexed { index, spoke ->
             val height = dp(if (spoke.secondary) 34 else 38)
-            val chip = TextView(context).apply {
+            val chip: View = if (spoke.iconOnly) StateImageView(context).apply {
+                enabled = spoke.enabled
+                setImageResource(spoke.icon)
+                contentDescription = spoke.description
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                val inset = dp(12)
+                setPadding(inset, inset, inset, inset)
+                outlineProvider = ViewOutlineProvider.BACKGROUND
+                alpha = 0f
+                isClickable = true
+                setOnClickListener { choose(index) }
+            } else TextView(context).apply {
                 text = spoke.label
                 contentDescription = spoke.description
                 textSize = if (spoke.secondary) 12f else 13.5f
@@ -99,7 +117,8 @@ internal class SnippetWheel(
                 }
             }
             chips += chip
-            view.addView(chip, FrameLayout.LayoutParams(-2, height))
+            if (spoke.iconOnly) view.addView(chip, FrameLayout.LayoutParams(dp(48), dp(48)))
+            else view.addView(chip, FrameLayout.LayoutParams(-2, height))
         }
         style(animate = false)
         val params = WindowManager.LayoutParams(-1, -1, windowType,
@@ -203,6 +222,25 @@ internal class SnippetWheel(
         chips.forEachIndexed { index, chip ->
             val selected = index == highlighted
             val secondary = spokes[index].secondary
+            if (chip is ImageView) {
+                val spoke = spokes[index]
+                val fill = if (selected) accent else if (spoke.fill != 0) spoke.fill else 0xE0161E26.toInt()
+                val bright = Color.luminance(fill) > 0.4f
+                chip.setColorFilter(if (selected) accentText else if (spoke.fill == 0) 0xFFB8C7D6.toInt() else if (bright) Color.BLACK else Color.WHITE)
+                chip.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(fill)
+                    setStroke(if (spoke.fill != 0 || selected) dp(2) else stroke, if (selected) accentRim else if (spoke.fill != 0) Color.WHITE else 0x1FFFFFFF)
+                }
+                chip.elevation = dp(if (selected) 8 else 4).toFloat()
+                if (animate) {
+                    val targetScale = if (selected) 1.12f else if (highlighted >= 0) 0.95f else 1f
+                    val targetAlpha = if (selected || highlighted < 0) 1f else 0.78f
+                    chip.animate().scaleX(targetScale).scaleY(targetScale).alpha(targetAlpha).setDuration(80).start()
+                }
+                return@forEachIndexed
+            }
+            chip as TextView
             val text = if (selected) accentText else if (secondary) 0xFFB8C7D6.toInt() else 0xFFF4F7FA.toInt()
             chip.setTextColor(text)
             chip.compoundDrawablesRelative[0]?.setTint(text)
@@ -227,6 +265,29 @@ internal class SnippetWheel(
     companion object {
         /** How long a press must last before the wheel opens under the finger. */
         const val HOLD_MS = 200L
+    }
+
+    /** Icon button with a small status dot in its top-right corner: green when on, hollow when off. */
+    private inner class StateImageView(context: Context) : ImageView(context) {
+        var enabled: Boolean? = null
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val on = enabled ?: return
+            val r = dpF(6f)
+            val cx = width - r - dpF(1f)
+            val cy = r + dpF(1f)
+            paint.style = Paint.Style.FILL
+            paint.color = 0xFF161E26.toInt()
+            canvas.drawCircle(cx, cy, r + dpF(1.5f), paint)
+            paint.color = if (on) 0xFF3DDC84.toInt() else 0xFF6B7885.toInt()
+            canvas.drawCircle(cx, cy, r, paint)
+            if (!on) {
+                paint.color = 0xFF161E26.toInt()
+                canvas.drawCircle(cx, cy, r - dpF(2f), paint)
+            }
+        }
     }
 
     private inner class Layer(context: Context) : FrameLayout(context) {

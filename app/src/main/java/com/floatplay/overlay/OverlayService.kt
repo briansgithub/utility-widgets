@@ -420,6 +420,9 @@ class OverlayService : Service() {
                 description = getString(if (on) R.string.master_spoke_turn_off else R.string.master_spoke_turn_on, name),
                 secondary = !on,
                 icon = toolIcon(tool),
+                fill = if (on) ToolSettings.color(this, tool) else 0,
+                iconOnly = true,
+                enabled = on,
             ) {
                 toggleTool(tool)
                 syncTools()
