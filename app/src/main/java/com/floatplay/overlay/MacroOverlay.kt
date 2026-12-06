@@ -141,7 +141,7 @@ internal class MacroOverlay(
                     dragged = false
                     held = false
                     settle(active = true, scale = 0.94f)
-                    view.postDelayed(hold, HOLD_DELAY_MS)
+                    view.postDelayed(hold, SnippetWheel.HOLD_MS)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downX
@@ -626,7 +626,6 @@ internal class MacroOverlay(
 
     companion object {
         private const val IDLE_ALPHA = 0.55f
-        private const val HOLD_DELAY_MS = 200L
     }
 
     data class Control(

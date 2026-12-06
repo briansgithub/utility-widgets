@@ -25,9 +25,12 @@ class MainActivity : Activity() {
     private lateinit var photosSwitch: Switch
     private lateinit var macrosSwitch: Switch
     private lateinit var snippetsSwitch: Switch
+    private lateinit var masterSwitch: Switch
+    // Tools can also be switched from the floating tools wheel while this screen is open.
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == OverlayService.KEY_BRIGHTNESS_ENABLED || key == OverlayService.KEY_MACROS_ENABLED ||
-            key == OverlayService.KEY_SNIPPETS_ENABLED) refreshControls()
+        if (key == OverlayService.KEY_MASTER_ENABLED || ToolSettings.tools.any { OverlayService.enabledKey(it) == key }) {
+            refreshControls()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,7 +52,7 @@ class MainActivity : Activity() {
         super.onResume()
         if (::playSwitch.isInitialized) {
             refreshControls()
-            if (overlayAllowed() && OverlayService.anyWidgetEnabled(this)) OverlayService.start(this)
+            if (overlayAllowed() && OverlayService.shouldRun(this)) OverlayService.start(this)
         }
     }
 
@@ -66,6 +69,7 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(24))
         })
 
+        masterSwitch = addWidgetRow(root, R.string.master_widget_title, R.string.master_widget_description)
         playSwitch = addWidgetRow(root, R.string.play_widget_title, R.string.play_widget_description)
         rotateSwitch = addWidgetRow(root, R.string.rotate_widget_title, R.string.rotate_widget_description)
         brightnessSwitch = addWidgetRow(root, R.string.brightness_widget_title, R.string.brightness_widget_description)
@@ -109,13 +113,6 @@ class MainActivity : Activity() {
         screen.addView(ScrollView(this).apply { addView(root) }, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(screen)
         refreshControls()
-        playSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_PLAY, enabled) }
-        rotateSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_ROTATE, enabled) }
-        brightnessSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_BRIGHTNESS, enabled) }
-        tabsSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_TABS, enabled) }
-        photosSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_PHOTOS, enabled) }
-        macrosSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_MACROS, enabled) }
-        snippetsSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_SNIPPETS, enabled) }
     }
 
     private fun addWidgetRow(root: LinearLayout, title: Int, description: Int): Switch {
@@ -146,6 +143,7 @@ class MainActivity : Activity() {
             R.string.photos_widget_title -> OverlayService.WIDGET_PHOTOS
             R.string.macros_widget_title -> OverlayService.WIDGET_MACROS
             R.string.snippets_widget_title -> OverlayService.WIDGET_SNIPPETS
+            R.string.master_widget_title -> OverlayService.WIDGET_MASTER
             else -> OverlayService.WIDGET_TABS
         }
         if (tool == OverlayService.WIDGET_SNIPPETS) {
@@ -167,25 +165,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(12), 0, dp(4))
             card.addView(this)
         }
-        label(getString(R.string.tap_count))
-        val taps = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                (1..ToolSettings.MAX_TAPS).map { getString(R.string.tap_count_value, it) })
-            setSelection(ToolSettings.taps(this@MainActivity, tool) - 1)
-            contentDescription = getString(R.string.tap_count)
-        }
-        card.addView(taps)
-        taps.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val count = position + 1
-                if (count == ToolSettings.taps(this@MainActivity, tool)) return
-                if (ToolSettings.tools.any { it != tool && count == ToolSettings.taps(this@MainActivity, it) }) {
-                    Toast.makeText(this@MainActivity, R.string.tap_count_conflict, Toast.LENGTH_LONG).show()
-                    taps.setSelection(ToolSettings.taps(this@MainActivity, tool) - 1)
-                } else prefs.edit().putInt("${tool}_taps", count).apply()
-            }
-        }
+        if (tool != OverlayService.WIDGET_MASTER) addTapChoice(card, tool, ::label)
         if (tool == OverlayService.WIDGET_PHOTOS) {
             addDragChoice(card, ::label, PhotosCrop.KEY_ROTATION_PX, R.string.photos_rotation_increment, listOf(
                 0 to R.string.photos_step_smallest,
@@ -247,6 +227,29 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun addTapChoice(card: LinearLayout, tool: String, label: (String) -> TextView) {
+        val prefs = ToolSettings.prefs(this)
+        label(getString(R.string.tap_count))
+        val taps = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                (1..ToolSettings.MAX_TAPS).map { getString(R.string.tap_count_value, it) })
+            setSelection(ToolSettings.taps(this@MainActivity, tool) - 1)
+            contentDescription = getString(R.string.tap_count)
+        }
+        card.addView(taps)
+        taps.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val count = position + 1
+                if (count == ToolSettings.taps(this@MainActivity, tool)) return
+                if (ToolSettings.tools.any { it != tool && count == ToolSettings.taps(this@MainActivity, it) }) {
+                    Toast.makeText(this@MainActivity, R.string.tap_count_conflict, Toast.LENGTH_LONG).show()
+                    taps.setSelection(ToolSettings.taps(this@MainActivity, tool) - 1)
+                } else prefs.edit().putInt("${tool}_taps", count).apply()
+            }
+        }
+    }
+
     private fun addDragChoice(
         card: LinearLayout,
         label: (String) -> TextView,
@@ -279,7 +282,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateAppearance() {
-        if (OverlayService.anyWidgetEnabled(this)) OverlayService.start(this)
+        if (OverlayService.shouldRun(this)) OverlayService.start(this)
     }
 
     private fun refreshControls() {
@@ -294,6 +297,9 @@ class MainActivity : Activity() {
         photosSwitch.setOnCheckedChangeListener(null)
         macrosSwitch.setOnCheckedChangeListener(null)
         snippetsSwitch.setOnCheckedChangeListener(null)
+        masterSwitch.setOnCheckedChangeListener(null)
+        masterSwitch.isChecked = overlayReady && OverlayService.masterEnabled(this)
+        masterSwitch.isEnabled = overlayReady
         playSwitch.isChecked = overlayReady && prefs.getBoolean(OverlayService.KEY_PLAY_ENABLED, false)
         rotateSwitch.isChecked = overlayReady && rotateReady && prefs.getBoolean(OverlayService.KEY_ROTATE_ENABLED, false)
         playSwitch.isEnabled = overlayReady
@@ -315,6 +321,19 @@ class MainActivity : Activity() {
         photosSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_PHOTOS, enabled) }
         macrosSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_MACROS, enabled) }
         snippetsSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_SNIPPETS, enabled) }
+        masterSwitch.setOnCheckedChangeListener { _, enabled -> toggleMaster(enabled) }
+    }
+
+    private fun toggleMaster(enabled: Boolean) {
+        if (enabled && !overlayAllowed()) {
+            Toast.makeText(this, R.string.overlay_permission_needed, Toast.LENGTH_SHORT).show()
+            refreshControls()
+            return
+        }
+        ToolSettings.prefs(this).edit().putBoolean(OverlayService.KEY_MASTER_ENABLED, enabled)
+            .putBoolean(OverlayService.KEY_MASTER_SHOWN, enabled).apply()
+        if (OverlayService.shouldRun(this)) OverlayService.start(this) else OverlayService.stop(this)
+        refreshControls()
     }
 
     private fun toggleWidget(widget: String, enabled: Boolean) {
@@ -347,7 +366,7 @@ class MainActivity : Activity() {
         getSharedPreferences(OverlayService.PREFS, MODE_PRIVATE).edit()
             .putBoolean(OverlayService.enabledKey(widget), enabled)
             .apply()
-        if (OverlayService.anyWidgetEnabled(this)) OverlayService.start(this) else OverlayService.stop(this)
+        if (OverlayService.shouldRun(this)) OverlayService.start(this) else OverlayService.stop(this)
         refreshControls()
     }
 

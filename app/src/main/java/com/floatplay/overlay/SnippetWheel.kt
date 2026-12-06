@@ -32,8 +32,19 @@ import kotlin.math.sin
  * Hold mode: the finger that opened the wheel stays on the bubble window, so the bubble
  * forwards raw coordinates to [track] and [release]. Sticky mode: the wheel takes taps itself.
  */
-internal class SnippetWheel(private val context: Context, private val manager: WindowManager) {
-    data class Spoke(val label: String, val description: String, val secondary: Boolean = false, val run: () -> Unit)
+internal class SnippetWheel(
+    private val context: Context,
+    private val manager: WindowManager,
+    // Accessibility services use their own overlay type; a plain service needs an app overlay.
+    private val windowType: Int = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+) {
+    data class Spoke(
+        val label: String,
+        val description: String,
+        val secondary: Boolean = false,
+        val icon: Int = 0,
+        val run: () -> Unit,
+    )
 
     private var layer: Layer? = null
     private var spokes = emptyList<Spoke>()
@@ -80,12 +91,18 @@ internal class SnippetWheel(private val context: Context, private val manager: W
                 alpha = 0f
                 isClickable = true
                 setOnClickListener { choose(index) }
+                if (spoke.icon != 0) {
+                    val icon = context.getDrawable(spoke.icon)?.mutate()?.apply { setBounds(0, 0, dp(18), dp(18)) }
+                    setCompoundDrawablesRelative(icon, null, null, null)
+                    compoundDrawablePadding = dp(8)
+                    setPadding(dp(12), 0, dp(16), 0)
+                }
             }
             chips += chip
             view.addView(chip, FrameLayout.LayoutParams(-2, height))
         }
         style(animate = false)
-        val params = WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        val params = WindowManager.LayoutParams(-1, -1, windowType,
             // Touchable in both modes: a hold gesture already in progress stays with the bubble
             // window, and Android leaves untouchable windows out of the accessibility tree.
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -186,7 +203,9 @@ internal class SnippetWheel(private val context: Context, private val manager: W
         chips.forEachIndexed { index, chip ->
             val selected = index == highlighted
             val secondary = spokes[index].secondary
-            chip.setTextColor(if (selected) accentText else if (secondary) 0xFFB8C7D6.toInt() else 0xFFF4F7FA.toInt())
+            val text = if (selected) accentText else if (secondary) 0xFFB8C7D6.toInt() else 0xFFF4F7FA.toInt()
+            chip.setTextColor(text)
+            chip.compoundDrawablesRelative[0]?.setTint(text)
             chip.background = GradientDrawable().apply {
                 setColor(if (selected) accent else if (secondary) 0xE0161E26.toInt() else 0xF21E2832.toInt())
                 cornerRadius = dp(if (secondary) 17 else 19).toFloat()
@@ -204,6 +223,11 @@ internal class SnippetWheel(private val context: Context, private val manager: W
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
 
     private fun dpF(value: Float) = value * context.resources.displayMetrics.density
+
+    companion object {
+        /** How long a press must last before the wheel opens under the finger. */
+        const val HOLD_MS = 200L
+    }
 
     private inner class Layer(context: Context) : FrameLayout(context) {
         var origin: PointF? = null

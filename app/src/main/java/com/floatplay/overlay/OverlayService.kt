@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.PointF
+import android.graphics.Rect
 import android.graphics.PixelFormat
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -22,10 +24,12 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.util.Log
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.Toast
@@ -45,26 +49,26 @@ class OverlayService : Service() {
     private val controllerCallbacks = mutableListOf<Pair<MediaController, MediaController.Callback>>()
     private var tapCount = 0
     private val resolveTaps = Runnable {
+        // With the tools wheel on, one tap shows or hides the wheel bubble instead of a tool.
+        if (tapCount == 1 && masterEnabled(this)) {
+            tapCount = 0
+            val prefs = ToolSettings.prefs(this)
+            prefs.edit().putBoolean(KEY_MASTER_SHOWN, !prefs.getBoolean(KEY_MASTER_SHOWN, true)).apply()
+            syncTools()
+            return@Runnable
+        }
         val tool = ToolSettings.tools.firstOrNull {
             ToolSettings.taps(this, it) == tapCount
         }
         tapCount = 0
         if (tool == null) Toast.makeText(this, R.string.unassigned_taps, Toast.LENGTH_SHORT).show()
-        else {
-            val prefs = ToolSettings.prefs(this)
-            val key = enabledKey(tool)
-            val enabled = !prefs.getBoolean(key, false)
-            if (enabled && tool == WIDGET_TABS && !TabControls.accessibilityEnabled(this)) {
-                Toast.makeText(this, R.string.tab_accessibility_needed, Toast.LENGTH_LONG).show()
-            } else if (enabled && tool == WIDGET_PHOTOS && !PhotosCropService.accessibilityEnabled(this)) {
-                Toast.makeText(this, R.string.photos_accessibility_needed, Toast.LENGTH_LONG).show()
-            } else if (enabled && usesMacroAccess(tool) && !MacroAccessibilityService.accessibilityEnabled(this)) {
-                Toast.makeText(this, R.string.macro_accessibility_needed, Toast.LENGTH_LONG).show()
-            } else if (enabled && tool in listOf(WIDGET_ROTATE, WIDGET_BRIGHTNESS) && !Settings.System.canWrite(this)) {
-                Toast.makeText(this, R.string.rotation_permission_needed, Toast.LENGTH_LONG).show()
-            } else prefs.edit().putBoolean(key, enabled).apply()
-        }
+        else toggleTool(tool)
         syncTools()
+    }
+    private var masterBubble: View? = null
+    private var masterParams: WindowManager.LayoutParams? = null
+    private val masterWheel by lazy {
+        SnippetWheel(this, windowManager, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
     }
     // Session callbacks provide immediate updates. Also sample audio output for
     // players controlled by media keys or when notification access is unavailable.
@@ -132,6 +136,7 @@ class OverlayService : Service() {
             return
         }
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (masterShown(this)) showMasterBubble() else removeMasterBubble()
         if (prefs.getBoolean(KEY_PLAY_ENABLED, false)) {
             showBubble()
             watchSessions()
@@ -156,7 +161,7 @@ class OverlayService : Service() {
         val photosEnabled = prefs.getBoolean(KEY_PHOTOS_ENABLED, false) && PhotosCropService.accessibilityEnabled(this)
         val macroToolsEnabled = (prefs.getBoolean(KEY_MACROS_ENABLED, false) || prefs.getBoolean(KEY_SNIPPETS_ENABLED, false)) &&
             MacroAccessibilityService.accessibilityEnabled(this)
-        if (bubble == null && rotateBubble == null && brightnessBubble == null &&
+        if (masterBubble == null && bubble == null && rotateBubble == null && brightnessBubble == null &&
             !tabsEnabled && !photosEnabled && !macroToolsEnabled && tapCount == 0) stopSelf()
     }
 
@@ -172,6 +177,7 @@ class OverlayService : Service() {
         clearControllerCallbacks()
         removeBubble()
         removeRotateBubble()
+        removeMasterBubble()
         brightnessBubble?.remove()
         brightnessBubble = null
         isRunning = false
@@ -278,6 +284,159 @@ class OverlayService : Service() {
         } catch (error: RuntimeException) {
             Log.e(TAG, "Could not add the auto-rotate button", error)
         }
+    }
+
+    /** Flips one tool on or off, unless a permission it needs is missing. */
+    private fun toggleTool(tool: String) {
+        val prefs = ToolSettings.prefs(this)
+        val key = enabledKey(tool)
+        val enabled = !prefs.getBoolean(key, false)
+        if (enabled && tool == WIDGET_TABS && !TabControls.accessibilityEnabled(this)) {
+            Toast.makeText(this, R.string.tab_accessibility_needed, Toast.LENGTH_LONG).show()
+        } else if (enabled && tool == WIDGET_PHOTOS && !PhotosCropService.accessibilityEnabled(this)) {
+            Toast.makeText(this, R.string.photos_accessibility_needed, Toast.LENGTH_LONG).show()
+        } else if (enabled && usesMacroAccess(tool) && !MacroAccessibilityService.accessibilityEnabled(this)) {
+            Toast.makeText(this, R.string.macro_accessibility_needed, Toast.LENGTH_LONG).show()
+        } else if (enabled && tool in listOf(WIDGET_ROTATE, WIDGET_BRIGHTNESS) && !Settings.System.canWrite(this)) {
+            Toast.makeText(this, R.string.rotation_permission_needed, Toast.LENGTH_LONG).show()
+        } else prefs.edit().putBoolean(key, enabled).apply()
+    }
+
+    private fun showMasterBubble() {
+        masterBubble?.let { view ->
+            applyAppearance(view, masterParams!!, WIDGET_MASTER)
+            return
+        }
+        val size = dp(ToolSettings.size(this, WIDGET_MASTER))
+        val layout = WindowManager.LayoutParams(
+            size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            val bounds = windowManager.currentWindowMetrics.bounds
+            val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+            x = prefs.getInt(KEY_MASTER_X, bounds.width() - size - dp(16))
+            y = prefs.getInt(KEY_MASTER_Y, bounds.height() / 3)
+        }
+        val view = LayoutInflater.from(this).inflate(R.layout.overlay_bubble, null)
+        view.findViewById<ImageView>(R.id.icon).setImageResource(R.drawable.ic_tools)
+        applyAppearance(view, layout, WIDGET_MASTER, false)
+        view.contentDescription = getString(R.string.master_bubble_description)
+        view.setOnTouchListener(masterTouch(layout))
+        // Next to a screen edge the bubble sits in the Back-gesture zone; keep the touch for the wheel.
+        view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height))
+        }
+        try {
+            windowManager.addView(view, layout)
+            masterBubble = view
+            masterParams = layout
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Could not add the floating tools wheel", error)
+        }
+    }
+
+    /** Tap: wheel stays open for a tap. Hold 200 ms: wheel opens under the finger, release on a tool. */
+    private fun masterTouch(layout: WindowManager.LayoutParams): View.OnTouchListener {
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        var moved = false
+        var held = false
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        lateinit var target: View
+        val hold = Runnable {
+            held = true
+            target.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            openMasterWheel(target, sticky = false)
+        }
+        return View.OnTouchListener { view, event ->
+            target = view
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startX = layout.x
+                    startY = layout.y
+                    moved = false
+                    held = false
+                    view.postDelayed(hold, SnippetWheel.HOLD_MS)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (held) masterWheel.track(event.rawX, event.rawY)
+                    else if (moved || dx * dx + dy * dy > slop * slop) {
+                        moved = true
+                        view.removeCallbacks(hold)
+                        layout.x = startX + dx.roundToInt()
+                        layout.y = startY + dy.roundToInt()
+                        val bounds = windowManager.currentWindowMetrics.bounds
+                        layout.x = layout.x.coerceIn(0, (bounds.width() - layout.width).coerceAtLeast(0))
+                        layout.y = layout.y.coerceIn(0, (bounds.height() - layout.height).coerceAtLeast(0))
+                        windowManager.updateViewLayout(view, layout)
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    view.removeCallbacks(hold)
+                    when {
+                        held -> masterWheel.release(event.rawX, event.rawY)
+                        moved -> getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putInt(KEY_MASTER_X, layout.x).putInt(KEY_MASTER_Y, layout.y).apply()
+                        else -> {
+                            pulse(view)
+                            openMasterWheel(view, sticky = true)
+                        }
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    view.removeCallbacks(hold)
+                    if (held) masterWheel.dismiss()
+                }
+            }
+            true
+        }
+    }
+
+    private fun openMasterWheel(view: View, sticky: Boolean) {
+        val xy = IntArray(2).also(view::getLocationOnScreen)
+        val center = PointF(xy[0] + view.width / 2f, xy[1] + view.height / 2f)
+        val area = Rect(windowManager.currentWindowMetrics.bounds).apply {
+            val insets = windowManager.currentWindowMetrics.windowInsets
+                .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            left += insets.left
+            right -= insets.right
+            top += insets.top
+            bottom -= insets.bottom
+        }
+        val prefs = ToolSettings.prefs(this)
+        val spokes = ToolSettings.tools.map { tool ->
+            val name = getString(toolName(tool))
+            val on = prefs.getBoolean(enabledKey(tool), false)
+            SnippetWheel.Spoke(
+                label = getString(if (on) R.string.master_spoke_on else R.string.master_spoke_off, name),
+                description = getString(if (on) R.string.master_spoke_turn_off else R.string.master_spoke_turn_on, name),
+                secondary = !on,
+                icon = toolIcon(tool),
+            ) {
+                toggleTool(tool)
+                syncTools()
+            }
+        }
+        val color = ToolSettings.color(this, WIDGET_MASTER)
+        val text = if (Color.luminance(color) > 0.48f) 0xFF10151C.toInt() else Color.WHITE
+        masterWheel.show(center, area, spokes, color, text, sticky)
+    }
+
+    private fun removeMasterBubble() {
+        masterWheel.dismiss()
+        masterBubble?.let { view ->
+            try { windowManager.removeView(view) } catch (_: RuntimeException) { }
+        }
+        masterBubble = null
+        masterParams = null
     }
 
     private fun applyAppearance(view: View, layout: WindowManager.LayoutParams, tool: String, attached: Boolean = true) {
@@ -504,6 +663,11 @@ class OverlayService : Service() {
         const val WIDGET_PHOTOS = "photos"
         const val WIDGET_MACROS = "macros"
         const val WIDGET_SNIPPETS = "snippets"
+        /** The radial switcher for all tools; not itself one of [ToolSettings.tools]. */
+        const val WIDGET_MASTER = "master"
+        const val KEY_MASTER_ENABLED = "master_widget_enabled"
+        /** Whether the wheel bubble is on screen right now; one home-widget tap flips it. */
+        const val KEY_MASTER_SHOWN = "master_widget_shown"
         const val KEY_PLAY_ENABLED = "play_widget_enabled"
         const val KEY_ROTATE_ENABLED = "rotate_widget_enabled"
         const val KEY_BRIGHTNESS_ENABLED = "brightness_widget_enabled"
@@ -515,6 +679,8 @@ class OverlayService : Service() {
         private const val KEY_Y = "bubble_y"
         private const val KEY_ROTATE_X = "rotate_bubble_x"
         private const val KEY_ROTATE_Y = "rotate_bubble_y"
+        private const val KEY_MASTER_X = "master_bubble_x"
+        private const val KEY_MASTER_Y = "master_bubble_y"
         const val ACTION_WIDGET_TAP = "com.floatplay.overlay.HOME_WIDGET_TAP"
         const val ACTION_STOP = "com.floatplay.overlay.STOP"
 
@@ -533,6 +699,8 @@ class OverlayService : Service() {
         fun clearEnabled(context: Context) {
             val editor = ToolSettings.prefs(context).edit()
             ToolSettings.tools.forEach { editor.putBoolean(enabledKey(it), false) }
+            // Hide-all hides the wheel bubble too; the option stays on, so one widget tap restores it.
+            editor.putBoolean(KEY_MASTER_SHOWN, false)
             editor.apply()
         }
 
@@ -547,6 +715,36 @@ class OverlayService : Service() {
             WIDGET_MACROS -> KEY_MACROS_ENABLED
             WIDGET_SNIPPETS -> KEY_SNIPPETS_ENABLED
             else -> error("Unknown widget: $widget")
+        }
+
+        fun masterEnabled(context: Context) = ToolSettings.prefs(context).getBoolean(KEY_MASTER_ENABLED, true)
+
+        /** The service runs while any tool, or the master wheel bubble, should be on screen. */
+        fun masterShown(context: Context) =
+            masterEnabled(context) && ToolSettings.prefs(context).getBoolean(KEY_MASTER_SHOWN, true)
+
+        fun shouldRun(context: Context) = masterShown(context) || anyWidgetEnabled(context)
+
+        fun toolName(widget: String): Int = when (widget) {
+            WIDGET_PLAY -> R.string.play_widget_title
+            WIDGET_ROTATE -> R.string.master_rotate_name
+            WIDGET_BRIGHTNESS -> R.string.brightness_widget_title
+            WIDGET_TABS -> R.string.tabs_widget_title
+            WIDGET_PHOTOS -> R.string.photos_widget_title
+            WIDGET_MACROS -> R.string.macros_widget_title
+            WIDGET_SNIPPETS -> R.string.snippets_widget_title
+            else -> error("Unknown widget: $widget")
+        }
+
+        fun toolIcon(widget: String): Int = when (widget) {
+            WIDGET_PLAY -> R.drawable.ic_play
+            WIDGET_ROTATE -> R.drawable.ic_rotate
+            WIDGET_BRIGHTNESS -> R.drawable.ic_brightness
+            WIDGET_TABS -> R.drawable.ic_close_tab
+            WIDGET_PHOTOS -> R.drawable.ic_crop
+            WIDGET_MACROS -> R.drawable.ic_macro
+            WIDGET_SNIPPETS -> R.drawable.ic_snippets
+            else -> 0
         }
 
         fun anyWidgetEnabled(context: Context): Boolean {
