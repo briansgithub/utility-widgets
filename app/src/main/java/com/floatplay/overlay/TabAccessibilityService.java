@@ -17,6 +17,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -43,6 +44,12 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
     private boolean switching;
     private int switchGeneration;
     private Runnable swipeStart;
+    // Fullscreen video hides the browser toolbar; Back reveals it before the requested action runs.
+    private String exitPackage;
+    private Runnable afterExit;
+    private long exitDeadline;
+    private long toolbarSeenAt;
+    private final Runnable exitPoll = this::awaitToolbar;
 
     @Override protected void onServiceConnected() {
         manager = getSystemService(WindowManager.class);
@@ -69,7 +76,7 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
     private void updateVisibility() {
         AccessibilityNodeInfo root = activeApp();
         // Browser popup transitions can temporarily have no accessible active root.
-        if (root == null && (pendingPackage != null || switching)) return;
+        if (root == null && busy()) return;
         boolean visible = root != null && BrowserRules.supported(root.getPackageName())
                 && toolPrefs.getBoolean(OverlayService.KEY_TABS_ENABLED, false);
         if (visible) showBubble();
@@ -128,7 +135,7 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
         target.setOnTouchListener(new View.OnTouchListener() {
             float downX, downY; int startX, startY;
             @Override public boolean onTouch(View view, MotionEvent event) {
-                if (pendingPackage != null || switching) return true;
+                if (busy()) return true;
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         downX = event.getRawX(); downY = event.getRawY();
@@ -176,8 +183,9 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
         if (gestures != null) gestures.cancel();
         if (widget != null) { manager.removeView(widget); widget = null; bubble = null; }
     }
-    private void beginClose() {
-        if (pendingPackage != null || switching) return;
+    private void beginClose() { beginClose(true); }
+    private void beginClose(boolean mayExitFullscreen) {
+        if (busy()) return;
         AccessibilityNodeInfo root = activeApp();
         if (root == null || !BrowserRules.supported(root.getPackageName())) return;
         for (AccessibilityNodeInfo node : controls(root)) {
@@ -191,10 +199,12 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
                 cancel();
             }
         }
+        if (mayExitFullscreen && exitFullscreen(root, () -> beginClose(false))) return;
         message("Couldn’t find the tab shortcut. Show the browser toolbar and try again.");
     }
-    private void openViewer() {
-        if (pendingPackage != null || switching) return;
+    private void openViewer() { openViewer(true); }
+    private void openViewer(boolean mayExitFullscreen) {
+        if (busy()) return;
         AccessibilityNodeInfo root = activeApp();
         if (root == null || !BrowserRules.supported(root.getPackageName())) return;
         // A plain click on the browser's tab button opens its tabs / tab groups viewer.
@@ -202,13 +212,16 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
             if (BrowserRules.tabButton(node.getViewIdResourceName(), node.getContentDescription())
                     && act(node, AccessibilityNodeInfo.ACTION_CLICK)) return;
         }
+        if (mayExitFullscreen && exitFullscreen(root, () -> openViewer(false))) return;
         message("Couldn’t find the tab shortcut. Show the browser toolbar and try again.");
     }
-    private void switchTab(boolean previous) {
-        if (pendingPackage != null || switching) return;
+    private void switchTab(boolean previous) { switchTab(previous, true); }
+    private void switchTab(boolean previous, boolean mayExitFullscreen) {
+        if (busy()) return;
         AccessibilityNodeInfo root = activeApp();
         Rect bar = addressBarBounds(root);
         if (bar == null) {
+            if (mayExitFullscreen && exitFullscreen(root, () -> switchTab(previous, false))) return;
             message("Show the browser address bar and finish editing before switching tabs.");
             return;
         }
@@ -269,6 +282,64 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
             widget.setAlpha(1f);
         }
     }
+    private boolean busy() { return pendingPackage != null || switching || exitPackage != null; }
+    /** Browsers hide the status bar only for page fullscreen, such as a maximized video. */
+    private boolean statusBarHidden() {
+        WindowInsets insets = widget == null ? null : widget.getRootWindowInsets();
+        return insets != null && !insets.isVisible(WindowInsets.Type.statusBars());
+    }
+    private boolean toolbarShown(AccessibilityNodeInfo root) {
+        for (AccessibilityNodeInfo node : controls(root)) {
+            if (BrowserRules.tabButton(node.getViewIdResourceName(), node.getContentDescription())
+                    || BrowserRules.addressBar(root.getPackageName(), node.getViewIdResourceName())) return true;
+        }
+        return false;
+    }
+    /**
+     * When the toolbar is missing because the page is fullscreen, press Back (which only leaves
+     * fullscreen there) and run the action once the toolbar is back. Never presses Back otherwise,
+     * so a merely scrolled-away toolbar can't navigate the page.
+     */
+    private boolean exitFullscreen(AccessibilityNodeInfo root, Runnable action) {
+        if (root == null || !BrowserRules.supported(root.getPackageName()) || !statusBarHidden()) return false;
+        if (!performGlobalAction(GLOBAL_ACTION_BACK)) return false;
+        Log.d("TabBubble", "Leaving fullscreen before tab action");
+        exitPackage = root.getPackageName().toString();
+        afterExit = action;
+        exitDeadline = SystemClock.uptimeMillis() + 2000;
+        toolbarSeenAt = 0;
+        widget.setAlpha(0.5f);
+        handler.postDelayed(exitPoll, 60);
+        return true;
+    }
+    private void awaitToolbar() {
+        if (exitPackage == null) return;
+        long now = SystemClock.uptimeMillis();
+        AccessibilityNodeInfo root = activeApp();
+        if (root != null && !exitPackage.contentEquals(String.valueOf(root.getPackageName()))) {
+            Log.d("TabBubble", "Tab action cancelled after application changed");
+            cancel(); return;
+        }
+        if (root != null && !statusBarHidden() && toolbarShown(root)) {
+            if (toolbarSeenAt == 0) toolbarSeenAt = now;
+            // Let the toolbar finish sliding in so the swipe uses its final position.
+            if (now - toolbarSeenAt >= 250) {
+                Runnable action = afterExit;
+                clearExit();
+                action.run();
+                return;
+            }
+        } else toolbarSeenAt = 0;
+        if (now >= exitDeadline) {
+            clearExit();
+            message("The browser toolbar didn’t return after leaving fullscreen. Try again.");
+        } else handler.postDelayed(exitPoll, 60);
+    }
+    private void clearExit() {
+        handler.removeCallbacks(exitPoll);
+        exitPackage = null; afterExit = null; toolbarSeenAt = 0;
+        if (widget != null) widget.setAlpha(1f);
+    }
     private void tryClose() {
         if (pendingPackage == null) return;
         AccessibilityNodeInfo root = activeApp();
@@ -327,7 +398,7 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
         finishSwitch(switchGeneration);
         switchGeneration++;
         handler.removeCallbacks(retry); pendingPackage = null;
-        if (widget != null) widget.setAlpha(1f);
+        clearExit();
     }
     private void message(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
     @Override public void onSharedPreferenceChanged(SharedPreferences preferences, String key) {
