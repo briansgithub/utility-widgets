@@ -51,6 +51,7 @@ object ToolSettings {
         .getInt("${tool}_size", when (tool) {
             OverlayService.WIDGET_BRIGHTNESS -> 96
             OverlayService.WIDGET_SNIPPETS -> 44
+            OverlayService.WIDGET_MASTER -> 48
             else -> 56
         })
         .coerceIn(minSize(tool), maxSize(tool))

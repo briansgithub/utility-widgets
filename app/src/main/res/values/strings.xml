@@ -157,4 +157,12 @@
     <string name="color_green">Green</string>
     <string name="color_white">White</string>
     <string name="extra_dim_access_needed">Extra Dim needs a one-time grant from a computer. Connect the phone with USB or wireless debugging and run: %1$s</string>
+    <string name="master_widget_title">Tools wheel</string>
+    <string name="master_widget_description">One floating bubble for every tool. Press and hold it, slide to a tool and let go to turn that tool on or off. Or tap the bubble, then tap a tool. Drag the bubble to move it. While this is on, tapping the home-screen widget once shows or hides the bubble instead of Play / pause.</string>
+    <string name="master_bubble_description">Floating tools wheel. Tap to choose a tool to turn on or off, or hold and slide to one.</string>
+    <string name="master_spoke_on">%1$s · On</string>
+    <string name="master_spoke_off">%1$s · Off</string>
+    <string name="master_spoke_turn_on">%1$s is off. Choose to turn it on.</string>
+    <string name="master_spoke_turn_off">%1$s is on. Choose to turn it off.</string>
+    <string name="master_rotate_name">Auto-rotate</string>
 </resources>
