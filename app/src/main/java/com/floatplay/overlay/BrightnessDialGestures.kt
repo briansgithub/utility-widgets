@@ -18,14 +18,13 @@ class BrightnessDialGestures(
     private val doubleTapSlop: Float,
     private val tapTimeoutMs: Long,
     private val doubleTapTimeoutMs: Long,
-    private val trackRadiusProvider: () -> Float,
     private val onSingleTap: () -> Unit,
     private val onDoubleTap: () -> Unit,
     private val onTripleTap: () -> Unit,
     private val onMove: (dx: Float, dy: Float) -> Unit,
     private val onMoveFinished: () -> Unit,
     private val onAdjustStart: () -> Unit,
-    private val onAdjustDelta: (deltaFraction: Float) -> Unit,
+    private val onAdjustFraction: (fraction: Float) -> Unit,
     private val onAdjustEnd: () -> Unit,
     private val scheduleTimeout: (delayMs: Long) -> Unit,
     private val cancelTimeout: () -> Unit,
@@ -38,12 +37,9 @@ class BrightnessDialGestures(
     private var downTimeMs = 0L
     private var downRawX = 0f
     private var downRawY = 0f
-    private var downRelX = 0f
-    private var downRelY = 0f
     private var lastRawX = 0f
     private var lastRawY = 0f
-    private var lastRelX = 0f
-    private var lastRelY = 0f
+    private var lastAdjustFraction: Float? = null
 
     private var activeTapIndex = 0
     private var pendingTapCount = 0
@@ -83,12 +79,9 @@ class BrightnessDialGestures(
         downTimeMs = timeMs
         downRawX = rawX
         downRawY = rawY
-        downRelX = x - centerX
-        downRelY = y - centerY
         lastRawX = rawX
         lastRawY = rawY
-        lastRelX = downRelX
-        lastRelY = downRelY
+        lastAdjustFraction = null
     }
 
     fun onPointerDown() {
@@ -116,17 +109,10 @@ class BrightnessDialGestures(
                 val dist = hypot(rawX - downRawX, rawY - downRawY)
                 if (dist > touchSlop) {
                     if (activeTapIndex == 2 && !multiTouch) {
-                        val excessFraction = ((dist - touchSlop) / dist).coerceIn(0f, 1f)
-                        val anchorX = relX - (relX - downRelX) * excessFraction
-                        val anchorY = relY - (relY - downRelY) * excessFraction
                         dragMode = DragMode.ADJUSTING
-                        lastRelX = anchorX
-                        lastRelY = anchorY
+                        lastAdjustFraction = null
                         onAdjustStart()
-                        val delta = rotaryDeltaFraction(anchorX, anchorY, relX, relY)
-                        lastRelX = relX
-                        lastRelY = relY
-                        if (delta != 0f) onAdjustDelta(delta)
+                        emitAdjustedFraction(relX, relY)
                     } else {
                         dragMode = DragMode.MOVING
                         val dx = rawX - lastRawX
@@ -145,10 +131,7 @@ class BrightnessDialGestures(
                 if (dx != 0f || dy != 0f) onMove(dx, dy)
             }
             DragMode.ADJUSTING -> {
-                val delta = rotaryDeltaFraction(lastRelX, lastRelY, relX, relY)
-                lastRelX = relX
-                lastRelY = relY
-                if (delta != 0f) onAdjustDelta(delta)
+                emitAdjustedFraction(relX, relY)
             }
         }
     }
@@ -166,6 +149,7 @@ class BrightnessDialGestures(
             }
             DragMode.ADJUSTING -> {
                 pendingTapCount = 0
+                lastAdjustFraction = null
                 onAdjustEnd()
             }
             DragMode.NONE -> {
@@ -200,7 +184,10 @@ class BrightnessDialGestures(
         dragMode = DragMode.NONE
         when (canceledMode) {
             DragMode.MOVING -> onMoveFinished()
-            DragMode.ADJUSTING -> onAdjustEnd()
+            DragMode.ADJUSTING -> {
+                lastAdjustFraction = null
+                onAdjustEnd()
+            }
             DragMode.NONE -> Unit
         }
     }
@@ -218,20 +205,43 @@ class BrightnessDialGestures(
         }
     }
 
-    private fun rotaryDeltaFraction(px: Float, py: Float, x: Float, y: Float): Float {
-        val prevDist = hypot(px, py)
-        val curDist = hypot(x, y)
-        val minDist = minOf(prevDist, curDist)
-        if (minDist < 1e-3f) return 0f
-        val cross = (px * y - py * x).toDouble()
-        val dot = (px * x + py * y).toDouble()
-        val deltaDegrees = Math.toDegrees(atan2(cross, dot)).toFloat()
-        val trackRadius = trackRadiusProvider().coerceAtLeast(1f)
-        val radiusScale = (minDist / trackRadius).coerceIn(0f, 1f)
-        return (deltaDegrees * radiusScale) / DIAL_SWEEP_DEGREES
+    private fun emitAdjustedFraction(relX: Float, relY: Float) {
+        val candidate = angleFraction(relX, relY) ?: return
+        val previous = lastAdjustFraction
+        val next = if (previous == null) {
+            candidate
+        } else {
+            clampedFractionForDrag(candidate, previous)
+        }
+        if (next != previous) {
+            lastAdjustFraction = next
+            onAdjustFraction(next)
+        }
     }
 
     companion object {
+        const val DIAL_START_DEGREES = 135f
         const val DIAL_SWEEP_DEGREES = 270f
+
+        fun angleFraction(relX: Float, relY: Float): Float? {
+            if (hypot(relX, relY) < 1e-3f) return null
+            var angle = Math.toDegrees(atan2(relY.toDouble(), relX.toDouble())).toFloat()
+            if (angle < 0f) angle += 360f
+            val relative = (angle - DIAL_START_DEGREES + 360f) % 360f
+            return when {
+                relative <= DIAL_SWEEP_DEGREES -> relative / DIAL_SWEEP_DEGREES
+                relative < 315f -> 1f
+                else -> 0f
+            }
+        }
+
+        fun clampedFractionForDrag(candidateFraction: Float, previousFraction: Float): Float {
+            val delta = candidateFraction - previousFraction
+            return when {
+                delta > 0.5f -> 0f
+                delta < -0.5f -> 1f
+                else -> candidateFraction
+            }
+        }
     }
 }

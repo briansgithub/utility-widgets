@@ -38,7 +38,6 @@ class BrightnessDialView(context: Context) : View(context) {
     private val timeoutHandler = Handler(Looper.getMainLooper())
 
     private var level = 0.5f
-    private var turningLevel = 0.5f
     private var auto = false
     private var extraDim = false
 
@@ -57,24 +56,17 @@ class BrightnessDialView(context: Context) : View(context) {
         doubleTapSlop = configuration.scaledDoubleTapSlop.toFloat(),
         tapTimeoutMs = ViewConfiguration.getDoubleTapTimeout().toLong(),
         doubleTapTimeoutMs = ViewConfiguration.getDoubleTapTimeout().toLong(),
-        trackRadiusProvider = {
-            val size = minOf(width, height).toFloat().coerceAtLeast(dp(64))
-            size * (30f / 96f)
-        },
         onSingleTap = { performClick() },
         onDoubleTap = { onToggleExtraDim() },
         onTripleTap = { onHide() },
         onMove = { dx, dy -> onMove(dx, dy) },
         onMoveFinished = { onMoveFinished() },
-        onAdjustStart = {
-            turningLevel = level
-            onAdjustStart()
-        },
-        onAdjustDelta = { deltaFraction ->
-            val next = (turningLevel + deltaFraction).coerceIn(0f, 1f)
-            if (next != turningLevel) {
-                turningLevel = next
+        onAdjustStart = { onAdjustStart() },
+        onAdjustFraction = { fraction ->
+            val next = fraction.coerceIn(0f, 1f)
+            if (next != level || auto) {
                 level = next
+                auto = false
                 updateDescription()
                 invalidate()
                 onLevelChanged(next)
@@ -120,7 +112,6 @@ class BrightnessDialView(context: Context) : View(context) {
     fun startAdjustingAt(position: Float) {
         val clamped = position.coerceIn(0f, 1f)
         level = clamped
-        turningLevel = clamped
         auto = false
         updateDescription()
         invalidate()

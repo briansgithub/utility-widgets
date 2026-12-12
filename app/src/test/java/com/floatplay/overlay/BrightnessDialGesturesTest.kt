@@ -2,7 +2,6 @@ package com.floatplay.overlay
 
 import org.junit.Assert.*
 import org.junit.Test
-import kotlin.math.abs
 
 class BrightnessDialGesturesTest {
     private class Harness(
@@ -12,7 +11,6 @@ class BrightnessDialGesturesTest {
         doubleTapTimeoutMs: Long = 300L,
         private val centerX: Float = 250f,
         private val centerY: Float = 250f,
-        trackRadius: Float = 156f,
     ) {
         var now = 1000L
         var timeoutAt: Long? = null
@@ -25,14 +23,13 @@ class BrightnessDialGesturesTest {
         var totalMoveY = 0f
         var adjustStarts = 0
         var adjustEnds = 0
-        val adjustDeltas = ArrayList<Float>()
+        val adjustFractions = ArrayList<Float>()
 
         val gestures = BrightnessDialGestures(
             touchSlop = touchSlop,
             doubleTapSlop = doubleTapSlop,
             tapTimeoutMs = tapTimeoutMs,
             doubleTapTimeoutMs = doubleTapTimeoutMs,
-            trackRadiusProvider = { trackRadius },
             onSingleTap = { singleTaps++ },
             onDoubleTap = { doubleTaps++ },
             onTripleTap = { tripleTaps++ },
@@ -43,7 +40,7 @@ class BrightnessDialGesturesTest {
             },
             onMoveFinished = { moveFinished++ },
             onAdjustStart = { adjustStarts++ },
-            onAdjustDelta = { adjustDeltas.add(it) },
+            onAdjustFraction = { adjustFractions.add(it) },
             onAdjustEnd = { adjustEnds++ },
             scheduleTimeout = { delay -> timeoutAt = now + delay },
             cancelTimeout = { timeoutAt = null },
@@ -143,70 +140,67 @@ class BrightnessDialGesturesTest {
         h.tap(450f, 250f)
         h.down(450f, 250f)
         h.now += 20L
-        h.move(250f, 450f)
+        h.move(250f, 50f) // 12 o'clock -> 0.5
         h.now += 20L
         h.up()
         h.settle()
         assertEquals(1, h.adjustStarts)
         assertEquals(1, h.adjustEnds)
-        assertTrue("Expected positive clockwise delta", h.adjustDeltas.sum() > 0.25f)
+        assertEquals(0.5f, h.adjustFractions.last(), 0.01f)
         assertEquals(0, h.singleTaps)
         assertEquals(0, h.doubleTaps)
         assertEquals(0, h.tripleTaps)
         assertEquals(0, h.moves)
     }
 
-    @Test fun gradualDragAcrossTouchSlopHasNoInitialJump() {
-        val h = Harness(touchSlop = 20f, trackRadius = 156f)
-        h.tap(450f, 250f)
-        // Start on outer track at 3 o'clock: (450, 250) -> rel (200, 0).
-        h.down(450f, 250f)
-        for (dy in 1..19) {
-            h.move(450f, 250f + dy)
-        }
-        assertEquals(0, h.adjustStarts)
-        // Cross touchSlop by just 1px (dy = 21).
-        h.move(450f, 271f)
-        assertEquals(1, h.adjustStarts)
-        assertTrue("Expected tiny initial delta, got ${h.adjustDeltas}",
-            h.adjustDeltas.sum() in 0f..0.005f)
+    @Test fun angleTrackingMapsFullArcAtAnyRadius() {
+        val h = Harness(touchSlop = 10f)
+        h.tap(250f, 250f)
+        h.down(250f, 250f)
+        // Small radius at 9 o'clock (rel -20, 0) -> 45/270 = 0.167
+        h.move(230f, 250f)
+        assertEquals(1f / 6f, h.adjustFractions.last(), 0.01f)
+        // Far outside dial at 12 o'clock (rel 0, -600) -> 0.5
+        h.move(250f, -350f)
+        assertEquals(0.5f, h.adjustFractions.last(), 0.01f)
+        // Far outside dial at 3 o'clock (rel +600, 0) -> 5/6 = 0.833
+        h.move(850f, 250f)
+        assertEquals(5f / 6f, h.adjustFractions.last(), 0.01f)
+        // Bottom-right endpoint (rel +200, +200) -> 1.0
+        h.move(450f, 450f)
+        assertEquals(1f, h.adjustFractions.last(), 0.01f)
         h.up()
     }
 
-    @Test fun rotaryDragIsExactClockwiseAndCounterclockwiseAcrossWrapAround() {
-        val h = Harness(touchSlop = 10f, trackRadius = 100f)
-        h.tap(50f, 265f)
-        // Start at 9 o'clock just below horizontal: rel (-200, +15).
-        h.down(50f, 265f)
-        // Move clockwise across the -180/+180 seam to rel (-200, -15) -> 30px upward!
-        h.move(50f, 250f)
-        h.move(50f, 235f)
-        val clockwiseDelta = h.adjustDeltas.sum()
-        assertTrue("Expected positive clockwise delta across 9 o'clock seam, got $clockwiseDelta",
-            clockwiseDelta > 0.01f && clockwiseDelta < 0.1f)
-
-        // Reverse counterclockwise back across the seam.
-        h.adjustDeltas.clear()
-        h.move(50f, 250f)
-        h.move(50f, 265f)
-        val ccwDelta = h.adjustDeltas.sum()
-        assertTrue("Expected negative ccw delta across 9 o'clock seam, got $ccwDelta",
-            ccwDelta < -0.01f && ccwDelta > -0.1f)
+    @Test fun rotatingClockwisePastBottomDeadZoneClampsAtMax() {
+        val h = Harness(touchSlop = 10f)
+        h.tap(450f, 430f)
+        h.down(450f, 430f)
+        h.move(450f, 450f) // 4:30 -> 1.0
+        assertEquals(1f, h.adjustFractions.last(), 0.01f)
+        // Continue clockwise past 6 o'clock into bottom-left dead zone and min end.
+        h.move(200f, 450f)
+        h.move(50f, 450f)
+        assertEquals(1f, h.adjustFractions.last(), 0.001f)
+        // Reverse counterclockwise back into high end -> resumes tracking.
+        h.move(450f, 250f) // 3 o'clock -> 5/6
+        assertEquals(5f / 6f, h.adjustFractions.last(), 0.01f)
         h.up()
     }
 
-    @Test fun draggingNearCenterDoesNotBlowUpAngularDelta() {
-        val h = Harness(touchSlop = 5f, trackRadius = 156f)
-        h.tap(260f, 250f)
-        // Drag 10px tangentially very close to center (radius = 10px instead of 156px).
-        h.down(260f, 250f)
-        h.move(260f, 256f) // crosses slop
-        h.adjustDeltas.clear()
-        h.move(260f, 266f) // 10px tangential step at small radius
-        val delta = abs(h.adjustDeltas.sum())
-        // Should be bounded by arc length / trackRadius / 270 deg (~10/156 rad = 3.7 deg = 0.014),
-        // NOT raw atan2 jump (~30 deg = 0.11).
-        assertTrue("Center drag blew up: delta=$delta", delta < 0.03f)
+    @Test fun rotatingCounterclockwisePastBottomDeadZoneClampsAtMin() {
+        val h = Harness(touchSlop = 10f)
+        h.tap(50f, 430f)
+        h.down(50f, 430f)
+        h.move(50f, 450f) // 7:30 -> 0.0
+        assertEquals(0f, h.adjustFractions.last(), 0.01f)
+        // Continue counterclockwise past 6 o'clock into bottom-right dead zone and max end.
+        h.move(300f, 450f)
+        h.move(450f, 450f)
+        assertEquals(0f, h.adjustFractions.last(), 0.001f)
+        // Reverse clockwise back into low end -> resumes tracking.
+        h.move(50f, 250f) // 9 o'clock -> 1/6
+        assertEquals(1f / 6f, h.adjustFractions.last(), 0.01f)
         h.up()
     }
 
