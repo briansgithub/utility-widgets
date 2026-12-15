@@ -165,4 +165,12 @@
     <string name="master_spoke_turn_on">%1$s is off. Choose to turn it on.</string>
     <string name="master_spoke_turn_off">%1$s is on. Choose to turn it off.</string>
     <string name="master_rotate_name">Auto-rotate</string>
+    <string name="select_to_speak_button_on">Select to Speak: On</string>
+    <string name="select_to_speak_button_off">Select to Speak: Off</string>
+    <string name="select_to_speak_button_description">Toggle Select to Speak and its accessibility shortcut</string>
+    <string name="select_to_speak_on">Select to Speak shortcut enabled</string>
+    <string name="select_to_speak_off">Select to Speak disabled</string>
+    <string name="select_to_speak_failed">Could not toggle Select to Speak.</string>
+    <string name="select_to_speak_not_installed">Select to Speak is not installed on this device.</string>
+    <string name="select_to_speak_access_needed">Select to Speak toggle needs a one-time grant from a computer. Connect the phone with USB or wireless debugging and run: %1$s</string>
 </resources>

@@ -4,8 +4,11 @@ import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.SharedPreferences
+import android.database.ContentObserver
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.widget.*
 import android.content.Intent
 import android.os.Bundle
@@ -26,6 +29,14 @@ class MainActivity : Activity() {
     private lateinit var macrosSwitch: Switch
     private lateinit var snippetsSwitch: Switch
     private lateinit var masterSwitch: Switch
+    private lateinit var selectToSpeakButton: Button
+    private var activeToast: Toast? = null
+    private var observingSelectToSpeak = false
+    private val selectToSpeakObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            if (::selectToSpeakButton.isInitialized) refreshSelectToSpeakButton()
+        }
+    }
     // Tools can also be switched from the floating tools wheel while this screen is open.
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == OverlayService.KEY_MASTER_ENABLED || ToolSettings.tools.any { OverlayService.enabledKey(it) == key }) {
@@ -41,9 +52,11 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         ToolSettings.prefs(this).registerOnSharedPreferenceChangeListener(preferenceListener)
+        registerSelectToSpeakObserver()
     }
 
     override fun onStop() {
+        unregisterSelectToSpeakObserver()
         ToolSettings.prefs(this).unregisterOnSharedPreferenceChangeListener(preferenceListener)
         super.onStop()
     }
@@ -62,6 +75,15 @@ class MainActivity : Activity() {
             setPadding(dp(24), dp(8), dp(24), dp(24))
             setBackgroundColor(0xFF10151C.toInt())
         }
+        selectToSpeakButton = Button(this).apply {
+            isAllCaps = false
+            textSize = 16f
+            minHeight = dp(48)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            contentDescription = getString(R.string.select_to_speak_button_description)
+            setOnClickListener { toggleSelectToSpeak() }
+        }
+        root.addView(selectToSpeakButton, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
         root.addView(TextView(this).apply {
             text = getString(R.string.widget_screen_description)
             textSize = 15f
@@ -322,6 +344,57 @@ class MainActivity : Activity() {
         macrosSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_MACROS, enabled) }
         snippetsSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_SNIPPETS, enabled) }
         masterSwitch.setOnCheckedChangeListener { _, enabled -> toggleMaster(enabled) }
+        refreshSelectToSpeakButton()
+    }
+
+    private fun refreshSelectToSpeakButton() {
+        val active = SelectToSpeak.isActive(this)
+        selectToSpeakButton.text = getString(
+            if (active) R.string.select_to_speak_button_on else R.string.select_to_speak_button_off
+        )
+        selectToSpeakButton.setTextColor(if (active) Color.WHITE else 0xFFF2F5FA.toInt())
+        selectToSpeakButton.background = GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat()
+            setColor(if (active) 0xFF0B8A7A.toInt() else 0xFF202B35.toInt())
+            setStroke(dp(1), if (active) 0xFF6EDAE5.toInt() else 0xFF3A4B5C.toInt())
+        }
+    }
+
+    private fun toggleSelectToSpeak() {
+        if (!SelectToSpeak.isInstalled(this)) {
+            showToast(getString(R.string.select_to_speak_not_installed), Toast.LENGTH_LONG)
+            return
+        }
+        if (!SelectToSpeak.available(this)) {
+            showToast(getString(R.string.select_to_speak_access_needed, ExtraDim.GRANT_COMMAND), Toast.LENGTH_LONG)
+            return
+        }
+        val active = SelectToSpeak.toggle(this)
+        refreshSelectToSpeakButton()
+        when (active) {
+            true -> showToast(getString(R.string.select_to_speak_on), Toast.LENGTH_SHORT)
+            false -> showToast(getString(R.string.select_to_speak_off), Toast.LENGTH_SHORT)
+            null -> showToast(getString(R.string.select_to_speak_failed), Toast.LENGTH_SHORT)
+        }
+    }
+
+    private fun registerSelectToSpeakObserver() {
+        if (observingSelectToSpeak) return
+        for (key in SelectToSpeak.OBSERVED_KEYS) {
+            contentResolver.registerContentObserver(Settings.Secure.getUriFor(key), false, selectToSpeakObserver)
+        }
+        observingSelectToSpeak = true
+    }
+
+    private fun unregisterSelectToSpeakObserver() {
+        if (!observingSelectToSpeak) return
+        contentResolver.unregisterContentObserver(selectToSpeakObserver)
+        observingSelectToSpeak = false
+    }
+
+    private fun showToast(message: String, duration: Int) {
+        activeToast?.cancel()
+        activeToast = Toast.makeText(this, message, duration).also { it.show() }
     }
 
     private fun toggleMaster(enabled: Boolean) {
