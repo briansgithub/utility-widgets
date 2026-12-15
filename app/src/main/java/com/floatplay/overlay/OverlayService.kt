@@ -495,7 +495,7 @@ class OverlayService : Service() {
             // Middle static node: Hover speak (direct toggle) + speak-aloud settings children
             EdgeBranchSpec(
                 id = EdgeBranchId.HOVER_SPEAK,
-                label = getString(R.string.speak_widget_title),
+                label = getString(R.string.edge_branch_speak),
                 iconRes = R.drawable.ic_speak,
                 activeCount = if (s2sActive) 1 else 0,
                 directActive = hoverSpeakActive,
@@ -508,7 +508,7 @@ class OverlayService : Service() {
                     EdgeLeafSpec(
                         id = "select_to_speak",
                         label = getString(R.string.edge_speak_select_to_speak),
-                        iconRes = R.drawable.ic_speak,
+                        iconRes = R.drawable.ic_s2s_service,
                         active = s2sActive,
                         accentColor = 0xFF0B8A7A.toInt(),
                     ) {
@@ -517,7 +517,7 @@ class OverlayService : Service() {
                     EdgeLeafSpec(
                         id = "speak_mode_single",
                         label = getString(R.string.speak_mode_single_short),
-                        iconRes = R.drawable.ic_speak,
+                        iconRes = R.drawable.ic_mode_single,
                         active = speakMode == SpeakMode.SINGLE_ITEM,
                         isRadio = true,
                     ) {
@@ -527,7 +527,7 @@ class OverlayService : Service() {
                     EdgeLeafSpec(
                         id = "speak_mode_sender",
                         label = getString(R.string.speak_mode_sender_short),
-                        iconRes = R.drawable.ic_speak,
+                        iconRes = R.drawable.ic_mode_sender,
                         active = speakMode == SpeakMode.SAME_SENDER,
                         isRadio = true,
                     ) {
@@ -537,7 +537,7 @@ class OverlayService : Service() {
                     EdgeLeafSpec(
                         id = "speak_mode_end",
                         label = getString(R.string.speak_mode_end_short),
-                        iconRes = R.drawable.ic_speak,
+                        iconRes = R.drawable.ic_mode_end,
                         active = speakMode == SpeakMode.TO_END,
                         isRadio = true,
                     ) {
@@ -550,7 +550,7 @@ class OverlayService : Service() {
                             if (speakEngine == SpeakEngine.POPUP) R.string.edge_speak_engine_popup
                             else R.string.edge_speak_engine_on_screen,
                         ),
-                        iconRes = R.drawable.ic_tools,
+                        iconRes = R.drawable.ic_mode_popup,
                         active = speakEngine == SpeakEngine.POPUP,
                     ) {
                         val next = if (speakEngine == SpeakEngine.POPUP) SpeakEngine.ON_SCREEN else SpeakEngine.POPUP
@@ -564,7 +564,7 @@ class OverlayService : Service() {
                     EdgeLeafSpec(
                         id = "speak_auto_off",
                         label = getString(R.string.edge_speak_auto_off),
-                        iconRes = R.drawable.ic_tools,
+                        iconRes = R.drawable.ic_auto_off,
                         active = speakAutoOff,
                     ) {
                         val next = !speakAutoOff

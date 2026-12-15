@@ -201,11 +201,12 @@
     <string name="edge_tree_height_description">Edge handle height, %1$d to %2$d dp</string>
     <string name="edge_tree_reset_position">Reset handle to lower-left</string>
     <string name="edge_tree_position_reset">Edge handle reset to lower-left</string>
-    <string name="edge_branch_ui_ux">UI/UX tools</string>
-    <string name="edge_branch_system">System tools</string>
+    <string name="edge_branch_ui_ux">UI/UX</string>
+    <string name="edge_branch_speak">Speak</string>
+    <string name="edge_branch_system">System</string>
     <string name="edge_speak_select_to_speak">Select to Speak</string>
-    <string name="edge_speak_engine_popup">Popup reader</string>
-    <string name="edge_speak_engine_on_screen">On-screen OCR</string>
+    <string name="edge_speak_engine_popup">Popup</string>
+    <string name="edge_speak_engine_on_screen">On-screen</string>
     <string name="edge_speak_auto_off">Auto-off</string>
     <string name="edge_speak_auto_off_on">Select to Speak auto-off enabled</string>
     <string name="edge_speak_auto_off_off">Select to Speak stays on after reading</string>

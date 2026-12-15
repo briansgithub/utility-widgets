@@ -473,47 +473,51 @@ internal class EdgeTreeOverlay(
         col2Views.clear()
     }
 
-    private fun buildBranchChip(branch: EdgeBranchSpec): LinearLayout = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(11), 0, dp(10), 0)
+    private fun buildBranchChip(branch: EdgeBranchSpec): FrameLayout = FrameLayout(context).apply {
         outlineProvider = ViewOutlineProvider.BACKGROUND
         elevation = dp(5).toFloat()
         isClickable = true
         contentDescription = branch.label
 
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(6), dp(4), dp(5))
+        }
         val icon = ImageView(context).apply {
+            tag = "icon"
             setImageResource(branch.iconRes)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         val title = TextView(context).apply {
+            tag = "title"
             text = branch.label
-            textSize = 13f
+            textSize = 11f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
             includeFontPadding = false
         }
-        val dot = View(context).apply {
-            tag = "dot"
-        }
-        val chevron = TextView(context).apply {
-            text = if (ToolSettings.edgeTreeSide(context) == EdgeSide.LEFT) "▸" else "◂"
-            textSize = 12f
-            includeFontPadding = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        addView(icon, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) })
-        addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginStart = dp(4); marginEnd = dp(4) })
-        addView(chevron, LinearLayout.LayoutParams(-2, -2))
+        content.addView(icon, LinearLayout.LayoutParams(dp(22), dp(22)).apply { bottomMargin = dp(3) })
+        content.addView(title, LinearLayout.LayoutParams(-1, -2))
+        addView(content, FrameLayout.LayoutParams(-1, -1))
+
+        val dot = View(context).apply { tag = "dot" }
+        addView(
+            dot,
+            FrameLayout.LayoutParams(dp(7), dp(7), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(6)
+                marginEnd = dp(6)
+            },
+        )
     }
 
     private fun buildLeafChip(leaf: EdgeLeafSpec): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(11), 0, dp(11), 0)
+        setPadding(dp(10), 0, dp(9), 0)
         outlineProvider = ViewOutlineProvider.BACKGROUND
         elevation = dp(4).toFloat()
         isClickable = true
@@ -526,18 +530,31 @@ internal class EdgeTreeOverlay(
         }
         val title = TextView(context).apply {
             text = leaf.label
-            textSize = 13f
+            textSize = 12.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
         }
-        val dot = View(context).apply {
-            tag = "dot"
+        val indicator: View = if (leaf.isRadio) {
+            TextView(context).apply {
+                tag = "radio"
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+        } else {
+            View(context).apply { tag = "dot" }
         }
-        addView(icon, LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(8) })
+        addView(icon, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) })
         addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(dot, LinearLayout.LayoutParams(dp(9), dp(9)).apply { marginStart = dp(6) })
+        if (leaf.isRadio) {
+            addView(indicator, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(4) })
+        } else {
+            addView(indicator, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginStart = dp(6) })
+        }
     }
 
     private fun refreshStyles() {
@@ -546,7 +563,7 @@ internal class EdgeTreeOverlay(
         val stroke = dp(1).coerceAtLeast(1)
 
         col1Views.forEachIndexed { idx, view ->
-            val row = view as? LinearLayout ?: return@forEachIndexed
+            val tile = view as? FrameLayout ?: return@forEachIndexed
             val branch = layout.branches.getOrNull(idx) ?: return@forEachIndexed
             val selected = branch.id == activeBranch
             val isDirectOn = branch.directActive == true
@@ -558,26 +575,26 @@ internal class EdgeTreeOverlay(
                 else -> 0xFA17202A.toInt()
             }
             val fg = if (Color.luminance(fill) > 0.45f) 0xFF10151C.toInt() else Color.WHITE
-            row.background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
+            tile.background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
                 setColor(fill)
                 setStroke(
                     if (selected) dp(2) else stroke,
-                    if (selected) Color.WHITE else if (hasAnyActive) 0x886EDAE5.toInt() else 0x33FFFFFF,
+                    if (selected) Color.WHITE else if (hasAnyActive) 0x996EDAE5.toInt() else 0x33FFFFFF,
                 )
             }
-            (row.getChildAt(0) as? ImageView)?.setColorFilter(fg)
-            (row.getChildAt(1) as? TextView)?.setTextColor(fg)
-            val dot = row.getChildAt(2)
-            dot.visibility = if (hasAnyActive || branch.directActive != null) View.VISIBLE else View.INVISIBLE
-            dot.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(if (hasAnyActive) 0xFF4ADE80.toInt() else Color.TRANSPARENT)
-                if (!hasAnyActive) setStroke(dp(1).coerceAtLeast(1), 0x77FFFFFF)
+            tile.findViewWithTag<ImageView>("icon")?.setColorFilter(fg)
+            tile.findViewWithTag<TextView>("title")?.setTextColor(fg)
+            val dot = tile.findViewWithTag<View>("dot")
+            if (dot != null) {
+                dot.visibility = if (hasAnyActive) View.VISIBLE else View.INVISIBLE
+                dot.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0xFF4ADE80.toInt())
+                }
             }
-            (row.getChildAt(3) as? TextView)?.setTextColor(if (selected) fg else 0xAAFFFFFF.toInt())
-            row.scaleX = if (selected) 1.03f else 1f
-            row.scaleY = if (selected) 1.03f else 1f
+            tile.scaleX = if (selected) 1.05f else 1f
+            tile.scaleY = if (selected) 1.05f else 1f
         }
 
         val currentBranchSpec = activeBranch?.let { id -> layout.branches.firstOrNull { it.id == id } }
@@ -603,14 +620,19 @@ internal class EdgeTreeOverlay(
             }
             (row.getChildAt(0) as? ImageView)?.setColorFilter(fg)
             (row.getChildAt(1) as? TextView)?.setTextColor(fg)
-            val dot = row.getChildAt(2)
-            dot.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                if (leaf.active) {
-                    setColor(if (leaf.isRadio) 0xFF6EDAE5.toInt() else 0xFF4ADE80.toInt())
-                } else {
-                    setColor(Color.TRANSPARENT)
-                    setStroke(dp(1).coerceAtLeast(1), 0x66FFFFFF)
+            val indicator = row.getChildAt(2)
+            if (leaf.isRadio && indicator is TextView) {
+                indicator.text = if (leaf.active) "✓" else ""
+                indicator.setTextColor(if (selected) fg else 0xFF6EDAE5.toInt())
+            } else {
+                indicator.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    if (leaf.active) {
+                        setColor(0xFF4ADE80.toInt())
+                    } else {
+                        setColor(Color.TRANSPARENT)
+                        setStroke(dp(1).coerceAtLeast(1), 0x66FFFFFF)
+                    }
                 }
             }
             row.scaleX = if (selected) 1.04f else 1f
@@ -620,17 +642,17 @@ internal class EdgeTreeOverlay(
 
     private fun buildMetrics(): EdgeTreeMetrics = EdgeTreeMetrics(
         pad = dp(10),
-        deadZoneWidth = dp(26),
-        col1Gap = dp(34),
-        col1Width = dp(152),
-        col1Height = dp(48),
-        col1Spacing = dp(12),
-        col2Gap = dp(22),
-        col2Width = dp(176),
-        col2Height = dp(44),
-        col2Spacing = dp(8),
+        deadZoneWidth = dp(24),
+        col1Gap = dp(20),
+        col1Width = dp(68),
+        col1Height = dp(58),
+        col1Spacing = dp(10),
+        col2Gap = dp(18),
+        col2Width = dp(144),
+        col2Height = dp(40),
+        col2Spacing = dp(6),
         zoneHysteresis = dp(10),
-        verticalOvershoot = dp(32),
+        verticalOvershoot = dp(28),
     )
 
     private fun overlayParams(width: Int, height: Int, x: Int, y: Int, touchable: Boolean) =
