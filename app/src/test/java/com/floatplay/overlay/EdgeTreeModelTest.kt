@@ -1,0 +1,141 @@
+package com.floatplay.overlay
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class EdgeTreeModelTest {
+    private val safe = EdgeRect(0, 120, 1280, 2760)
+    private val metrics = EdgeTreeMetrics(
+        pad = 36,
+        deadZoneWidth = 84,
+        col1Gap = 132,
+        col1Width = 384,
+        col1Height = 144,
+        col1Spacing = 36,
+        col2Gap = 72,
+        col2Width = 480,
+        col2Height = 132,
+        col2Spacing = 24,
+        zoneHysteresis = 30,
+        verticalOvershoot = 90,
+    )
+
+    private fun sampleBranches(): List<EdgeBranchSpec> = listOf(
+        EdgeBranchSpec(
+            id = EdgeBranchId.UI_UX,
+            label = "UI/UX tools",
+            iconRes = 0,
+            activeCount = 1,
+            children = listOf("Browser tabs", "Photos crop", "Macros", "Snippets").map {
+                EdgeLeafSpec(it, it, 0, active = false) {}
+            },
+        ),
+        EdgeBranchSpec(
+            id = EdgeBranchId.HOVER_SPEAK,
+            label = "Hover speak",
+            iconRes = 0,
+            activeCount = 0,
+            directActive = false,
+            directAction = {},
+            children = listOf(
+                "Select to Speak", "This item", "Same sender", "To end", "Popup / On-screen", "Auto-off",
+            ).map { EdgeLeafSpec(it, it, 0, active = false) {} },
+        ),
+        EdgeBranchSpec(
+            id = EdgeBranchId.SYSTEM,
+            label = "System tools",
+            iconRes = 0,
+            activeCount = 0,
+            children = listOf("Play / pause", "Auto-rotate", "Brightness").map {
+                EdgeLeafSpec(it, it, 0, active = false) {}
+            },
+        ),
+    )
+
+    @Test fun lowerLeftDefaultStaysInsideSafeBoundsWithZeroOverlap() {
+        val rootY = safe.top + (safe.height * 0.74f).toInt()
+        val layout = EdgeTreeLayout(0, rootY, EdgeSide.LEFT, safe, sampleBranches(), metrics)
+
+        assertEquals(3, layout.col1Rects.size)
+        // Verify static vertical order: Top = UI_UX, Middle = HOVER_SPEAK, Bottom = SYSTEM.
+        assertTrue(layout.col1Rects[0].bottom < layout.col1Rects[1].top)
+        assertTrue(layout.col1Rects[1].bottom < layout.col1Rects[2].top)
+
+        for (branch in EdgeBranchId.entries) {
+            val parent = layout.branchRect(branch)!!
+            assertTrue(parent.left >= safe.left && parent.right <= safe.right)
+            assertTrue(parent.top >= safe.top && parent.bottom <= safe.bottom)
+
+            val leaves = layout.col2RectsFor(branch)
+            assertTrue(leaves.isNotEmpty())
+            for (leaf in leaves) {
+                assertTrue("Leaf must sit right of Column 1 on left edge", leaf.left > parent.right)
+                assertTrue("Leaf must stay inside right bound", leaf.right <= safe.right)
+                assertTrue("Leaf must stay inside vertical safe bounds", leaf.top >= safe.top && leaf.bottom <= safe.bottom)
+                assertFalse(leaf.intersects(parent))
+            }
+        }
+    }
+
+    @Test fun rightEdgeMirrorsTreeLeftwardCleanly() {
+        val rootY = safe.top + (safe.height * 0.74f).toInt()
+        val layout = EdgeTreeLayout(safe.right, rootY, EdgeSide.RIGHT, safe, sampleBranches(), metrics)
+
+        val uiBranch = layout.branchRect(EdgeBranchId.UI_UX)!!
+        val uiLeaves = layout.col2RectsFor(EdgeBranchId.UI_UX)
+        assertTrue(uiBranch.right < safe.right)
+        for (leaf in uiLeaves) {
+            assertTrue("Leaf must sit left of Column 1 on right edge", leaf.right < uiBranch.left)
+            assertTrue("Leaf must stay inside left safe bound", leaf.left >= safe.left)
+        }
+
+        // Swiping inward (leftward) from right edge selects Zone 1 then Zone 2.
+        assertEquals(EdgeHit.Cancel, layout.hitTest(safe.right - 20, uiBranch.centerY, null, false))
+        assertEquals(EdgeHit.Branch(EdgeBranchId.UI_UX), layout.hitTest(uiBranch.centerX, uiBranch.centerY, null, false))
+        assertEquals(
+            EdgeHit.Leaf(EdgeBranchId.UI_UX, 3),
+            layout.hitTest(uiLeaves[3].centerX, uiLeaves[3].centerY, EdgeBranchId.UI_UX, true),
+        )
+    }
+
+    @Test fun corridorLockPreservesTopBranchWhenSlidingDiagonallyToBottomChild() {
+        val rootY = safe.top + safe.height / 2
+        val layout = EdgeTreeLayout(0, rootY, EdgeSide.LEFT, safe, sampleBranches(), metrics)
+
+        val topBranch = layout.branchRect(EdgeBranchId.UI_UX)!!
+        val snippetsLeaf = layout.col2RectsFor(EdgeBranchId.UI_UX)[3]
+        val middleBranch = layout.branchRect(EdgeBranchId.HOVER_SPEAK)!!
+
+        // Step 1: Finger enters Zone 1 over UI/UX (top branch).
+        assertEquals(
+            EdgeHit.Branch(EdgeBranchId.UI_UX),
+            layout.hitTest(topBranch.centerX, topBranch.centerY, null, false),
+        )
+
+        // Step 2: Finger crosses into Zone 2 at Snippets' Y (even though that Y overlaps Middle branch vertically).
+        val hit = layout.hitTest(snippetsLeaf.centerX, snippetsLeaf.centerY, EdgeBranchId.UI_UX, false)
+        assertEquals(EdgeHit.Leaf(EdgeBranchId.UI_UX, 3), hit)
+
+        // Step 3: Slight horizontal wobble back near Zone 1/2 boundary stays locked thanks to hysteresis.
+        val wobbleX = topBranch.right - metrics.zoneHysteresis / 2
+        assertEquals(
+            EdgeHit.Leaf(EdgeBranchId.UI_UX, 3),
+            layout.hitTest(wobbleX, snippetsLeaf.centerY, EdgeBranchId.UI_UX, true),
+        )
+
+        // Step 4: Pulling cleanly back into Zone 1 unlocks branch switching to Middle.
+        assertEquals(
+            EdgeHit.Branch(EdgeBranchId.HOVER_SPEAK),
+            layout.hitTest(middleBranch.centerX, middleBranch.centerY, EdgeBranchId.UI_UX, true),
+        )
+    }
+
+    @Test fun narrowScreenScalesColumnsToFitWithoutOverlap() {
+        val narrow = EdgeRect(0, 80, 720, 1520)
+        val layout = EdgeTreeLayout(0, 1100, EdgeSide.LEFT, narrow, sampleBranches(), metrics)
+        val mid = layout.branchRect(EdgeBranchId.HOVER_SPEAK)!!
+        val leaves = layout.col2RectsFor(EdgeBranchId.HOVER_SPEAK)
+        assertTrue(leaves.first().left > mid.right)
+        assertTrue(leaves.first().right <= narrow.right)
+    }
+}

@@ -30,6 +30,7 @@ class MainActivity : Activity() {
     private lateinit var snippetsSwitch: Switch
     private lateinit var speakSwitch: Switch
     private lateinit var masterSwitch: Switch
+    private lateinit var edgeTreeSwitch: Switch
     private lateinit var selectToSpeakButton: Button
     private var activeToast: Toast? = null
     private var observingSelectToSpeak = false
@@ -40,7 +41,10 @@ class MainActivity : Activity() {
     }
     // Tools can also be switched from the floating tools wheel while this screen is open.
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == OverlayService.KEY_MASTER_ENABLED || ToolSettings.tools.any { OverlayService.enabledKey(it) == key }) {
+        if (key == OverlayService.KEY_MASTER_ENABLED ||
+            key == OverlayService.KEY_EDGE_TREE_ENABLED ||
+            ToolSettings.tools.any { OverlayService.enabledKey(it) == key }
+        ) {
             refreshControls()
         }
     }
@@ -92,6 +96,7 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(24))
         })
 
+        edgeTreeSwitch = addEdgeTreeCard(root)
         masterSwitch = addWidgetRow(root, R.string.master_widget_title, R.string.master_widget_description)
         playSwitch = addWidgetRow(root, R.string.play_widget_title, R.string.play_widget_description)
         rotateSwitch = addWidgetRow(root, R.string.rotate_widget_title, R.string.rotate_widget_description)
@@ -327,6 +332,9 @@ class MainActivity : Activity() {
         snippetsSwitch.setOnCheckedChangeListener(null)
         speakSwitch.setOnCheckedChangeListener(null)
         masterSwitch.setOnCheckedChangeListener(null)
+        edgeTreeSwitch.setOnCheckedChangeListener(null)
+        edgeTreeSwitch.isChecked = overlayReady && OverlayService.edgeTreeEnabled(this)
+        edgeTreeSwitch.isEnabled = overlayReady
         masterSwitch.isChecked = overlayReady && OverlayService.masterEnabled(this)
         masterSwitch.isEnabled = overlayReady
         playSwitch.isChecked = overlayReady && prefs.getBoolean(OverlayService.KEY_PLAY_ENABLED, false)
@@ -354,7 +362,81 @@ class MainActivity : Activity() {
         snippetsSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_SNIPPETS, enabled) }
         speakSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_SPEAK, enabled) }
         masterSwitch.setOnCheckedChangeListener { _, enabled -> toggleMaster(enabled) }
+        edgeTreeSwitch.setOnCheckedChangeListener { _, enabled -> toggleEdgeTree(enabled) }
         refreshSelectToSpeakButton()
+    }
+
+    private fun addEdgeTreeCard(root: LinearLayout): Switch {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setBackgroundColor(0xFF202B35.toInt())
+        }
+        card.addView(TextView(this).apply {
+            text = getString(R.string.edge_tree_title)
+            textSize = 18f
+            setTextColor(0xFFF2F5FA.toInt())
+        })
+        card.addView(TextView(this).apply {
+            text = getString(R.string.edge_tree_description)
+            textSize = 14f
+            setTextColor(0xFFB6C2CF.toInt())
+            setPadding(0, dp(4), 0, dp(8))
+        })
+        val toggle = Switch(this).apply { text = getString(R.string.widget_enabled) }
+        card.addView(toggle)
+
+        val minH = ToolSettings.MIN_EDGE_HEIGHT
+        val maxH = ToolSettings.MAX_EDGE_HEIGHT
+        val heightLabel = TextView(this).apply {
+            text = getString(R.string.edge_tree_height, ToolSettings.edgeTreeHeight(this@MainActivity))
+            setTextColor(0xFFB6C2CF.toInt())
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        card.addView(heightLabel)
+        card.addView(SeekBar(this).apply {
+            max = maxH - minH
+            progress = ToolSettings.edgeTreeHeight(this@MainActivity) - minH
+            contentDescription = getString(R.string.edge_tree_height_description, minH, maxH)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val height = progress + minH
+                    heightLabel.text = getString(R.string.edge_tree_height, height)
+                    ToolSettings.setEdgeTreeHeight(this@MainActivity, height)
+                    updateAppearance()
+                }
+            })
+        })
+        card.addView(FloatingColorPicker(this, OverlayService.WIDGET_EDGE_TREE) { color ->
+            ToolSettings.prefs(this).edit().putInt("${OverlayService.WIDGET_EDGE_TREE}_color", color).apply()
+            updateAppearance()
+        })
+        card.addView(Button(this).apply {
+            text = getString(R.string.edge_tree_reset_position)
+            isAllCaps = false
+            setOnClickListener {
+                ToolSettings.resetEdgeTreePosition(this@MainActivity)
+                updateAppearance()
+                showToast(getString(R.string.edge_tree_position_reset), Toast.LENGTH_SHORT)
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        return toggle
+    }
+
+    private fun toggleEdgeTree(enabled: Boolean) {
+        if (enabled && !overlayAllowed()) {
+            Toast.makeText(this, R.string.overlay_permission_needed, Toast.LENGTH_SHORT).show()
+            refreshControls()
+            return
+        }
+        ToolSettings.prefs(this).edit().putBoolean(OverlayService.KEY_EDGE_TREE_ENABLED, enabled).apply()
+        if (OverlayService.shouldRun(this)) OverlayService.start(this) else OverlayService.stop(this)
+        refreshControls()
     }
 
     private fun refreshSelectToSpeakButton() {

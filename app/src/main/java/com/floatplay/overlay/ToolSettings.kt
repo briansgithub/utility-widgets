@@ -68,6 +68,7 @@ object ToolSettings {
         OverlayService.WIDGET_PHOTOS -> 0xFF188038.toInt()
         OverlayService.WIDGET_SNIPPETS -> 0xFF405ABA.toInt()
         OverlayService.WIDGET_SPEAK -> 0xFF5E35B1.toInt()
+        OverlayService.WIDGET_EDGE_TREE -> DEFAULT_EDGE_COLOR
         else -> DEFAULT_COLOR
     }
 
@@ -97,4 +98,42 @@ object ToolSettings {
     fun setSpeakAutoTurnOff(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_SPEAK_AUTO_OFF, enabled).apply()
     }
+
+    const val KEY_EDGE_SIDE = "edge_tree_side"
+    const val KEY_EDGE_Y_RATIO = "edge_tree_y_ratio"
+    const val KEY_EDGE_HEIGHT = "edge_tree_height"
+    const val DEFAULT_EDGE_Y_RATIO = 0.74f
+    const val MIN_EDGE_HEIGHT = 56
+    const val MAX_EDGE_HEIGHT = 112
+    const val DEFAULT_EDGE_HEIGHT = 76
+    const val DEFAULT_EDGE_COLOR = 0xFF6EDAE5.toInt()
+
+    fun edgeTreeSide(context: Context): EdgeSide =
+        EdgeSide.fromPref(prefs(context).getString(KEY_EDGE_SIDE, EdgeSide.LEFT.prefValue))
+
+    fun edgeTreeYRatio(context: Context): Float =
+        prefs(context).getFloat(KEY_EDGE_Y_RATIO, DEFAULT_EDGE_Y_RATIO).coerceIn(0.08f, 0.92f)
+
+    fun setEdgeTreePosition(context: Context, side: EdgeSide, yRatio: Float) {
+        prefs(context).edit()
+            .putString(KEY_EDGE_SIDE, side.prefValue)
+            .putFloat(KEY_EDGE_Y_RATIO, yRatio.coerceIn(0.08f, 0.92f))
+            .apply()
+    }
+
+    fun resetEdgeTreePosition(context: Context) {
+        setEdgeTreePosition(context, EdgeSide.LEFT, DEFAULT_EDGE_Y_RATIO)
+    }
+
+    fun edgeTreeHeight(context: Context): Int =
+        prefs(context).getInt(KEY_EDGE_HEIGHT, DEFAULT_EDGE_HEIGHT).coerceIn(MIN_EDGE_HEIGHT, MAX_EDGE_HEIGHT)
+
+    fun setEdgeTreeHeight(context: Context, heightDp: Int) {
+        prefs(context).edit()
+            .putInt(KEY_EDGE_HEIGHT, heightDp.coerceIn(MIN_EDGE_HEIGHT, MAX_EDGE_HEIGHT))
+            .apply()
+    }
+
+    fun edgeTreeColor(context: Context): Int =
+        prefs(context).getInt("${OverlayService.WIDGET_EDGE_TREE}_color", DEFAULT_EDGE_COLOR)
 }

@@ -194,4 +194,19 @@
     <string name="speak_nothing_found">No readable element found under the bubble.</string>
     <string name="speak_launch_failed">Could not start Select to Speak.</string>
     <string name="speak_shortcut_ready">Select to Speak is on. Tap its floating button to read.</string>
+    <string name="edge_tree_title">Edge tree handle</string>
+    <string name="edge_tree_description">Zero-delay bezel handle (defaults to lower-left). Slide inward immediately to open the 3-group horizontal tree: UI/UX tools (top), Hover speak and speak-aloud settings (middle), and System tools (bottom). Tap for sticky multi-toggle, or hold 350 ms to move along either edge.</string>
+    <string name="edge_tree_handle_description">Float Tools edge tree handle. Slide inward to open tools, tap for sticky mode, or hold to move.</string>
+    <string name="edge_tree_height">Handle height: %1$d dp</string>
+    <string name="edge_tree_height_description">Edge handle height, %1$d to %2$d dp</string>
+    <string name="edge_tree_reset_position">Reset handle to lower-left</string>
+    <string name="edge_tree_position_reset">Edge handle reset to lower-left</string>
+    <string name="edge_branch_ui_ux">UI/UX tools</string>
+    <string name="edge_branch_system">System tools</string>
+    <string name="edge_speak_select_to_speak">Select to Speak</string>
+    <string name="edge_speak_engine_popup">Popup reader</string>
+    <string name="edge_speak_engine_on_screen">On-screen OCR</string>
+    <string name="edge_speak_auto_off">Auto-off</string>
+    <string name="edge_speak_auto_off_on">Select to Speak auto-off enabled</string>
+    <string name="edge_speak_auto_off_off">Select to Speak stays on after reading</string>
 </resources>

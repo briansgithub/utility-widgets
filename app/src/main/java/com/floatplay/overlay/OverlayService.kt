@@ -67,6 +67,7 @@ class OverlayService : Service() {
     }
     private var masterBubble: View? = null
     private var masterParams: WindowManager.LayoutParams? = null
+    private var edgeTreeOverlay: EdgeTreeOverlay? = null
     private val masterWheel by lazy {
         SnippetWheel(this, windowManager, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
     }
@@ -136,6 +137,7 @@ class OverlayService : Service() {
             return
         }
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (edgeTreeEnabled(this)) showEdgeTree() else removeEdgeTree()
         if (masterShown(this)) showMasterBubble() else removeMasterBubble()
         if (prefs.getBoolean(KEY_PLAY_ENABLED, false)) {
             showBubble()
@@ -163,7 +165,7 @@ class OverlayService : Service() {
             prefs.getBoolean(KEY_SNIPPETS_ENABLED, false) ||
             prefs.getBoolean(KEY_SPEAK_ENABLED, false)) &&
             MacroAccessibilityService.accessibilityEnabled(this)
-        if (masterBubble == null && bubble == null && rotateBubble == null && brightnessBubble == null &&
+        if (edgeTreeOverlay == null && masterBubble == null && bubble == null && rotateBubble == null && brightnessBubble == null &&
             !tabsEnabled && !photosEnabled && !macroToolsEnabled && tapCount == 0) stopSelf()
     }
 
@@ -180,6 +182,7 @@ class OverlayService : Service() {
         removeBubble()
         removeRotateBubble()
         removeMasterBubble()
+        removeEdgeTree()
         brightnessBubble?.remove()
         brightnessBubble = null
         isRunning = false
@@ -444,6 +447,163 @@ class OverlayService : Service() {
         masterParams = null
     }
 
+    private fun showEdgeTree() {
+        val existing = edgeTreeOverlay ?: EdgeTreeOverlay(this, windowManager, ::buildEdgeTreeBranches).also {
+            edgeTreeOverlay = it
+        }
+        existing.show()
+    }
+
+    private fun removeEdgeTree() {
+        edgeTreeOverlay?.remove()
+        edgeTreeOverlay = null
+    }
+
+    private fun buildEdgeTreeBranches(): List<EdgeBranchSpec> {
+        val prefs = ToolSettings.prefs(this)
+        fun toolLeaf(tool: String): EdgeLeafSpec {
+            val active = prefs.getBoolean(enabledKey(tool), false)
+            return EdgeLeafSpec(
+                id = tool,
+                label = getString(toolName(tool)),
+                iconRes = toolIcon(tool),
+                active = active,
+                accentColor = ToolSettings.color(this, tool),
+            ) {
+                toggleTool(tool)
+                syncTools()
+            }
+        }
+
+        val uiUxTools = listOf(WIDGET_TABS, WIDGET_PHOTOS, WIDGET_MACROS, WIDGET_SNIPPETS)
+        val systemTools = listOf(WIDGET_PLAY, WIDGET_ROTATE, WIDGET_BRIGHTNESS)
+        val speakMode = ToolSettings.speakMode(this)
+        val speakEngine = ToolSettings.speakEngine(this)
+        val speakAutoOff = ToolSettings.speakAutoTurnOff(this)
+        val s2sActive = SelectToSpeak.isActive(this)
+        val hoverSpeakActive = prefs.getBoolean(KEY_SPEAK_ENABLED, false)
+
+        return listOf(
+            // Topmost static node: UI/UX improvement tools
+            EdgeBranchSpec(
+                id = EdgeBranchId.UI_UX,
+                label = getString(R.string.edge_branch_ui_ux),
+                iconRes = R.drawable.ic_ui_tools,
+                activeCount = uiUxTools.count { prefs.getBoolean(enabledKey(it), false) },
+                children = uiUxTools.map(::toolLeaf),
+            ),
+            // Middle static node: Hover speak (direct toggle) + speak-aloud settings children
+            EdgeBranchSpec(
+                id = EdgeBranchId.HOVER_SPEAK,
+                label = getString(R.string.speak_widget_title),
+                iconRes = R.drawable.ic_speak,
+                activeCount = if (s2sActive) 1 else 0,
+                directActive = hoverSpeakActive,
+                accentColor = ToolSettings.color(this, WIDGET_SPEAK),
+                directAction = {
+                    toggleTool(WIDGET_SPEAK)
+                    syncTools()
+                },
+                children = listOf(
+                    EdgeLeafSpec(
+                        id = "select_to_speak",
+                        label = getString(R.string.edge_speak_select_to_speak),
+                        iconRes = R.drawable.ic_speak,
+                        active = s2sActive,
+                        accentColor = 0xFF0B8A7A.toInt(),
+                    ) {
+                        toggleSelectToSpeakFromOverlay()
+                    },
+                    EdgeLeafSpec(
+                        id = "speak_mode_single",
+                        label = getString(R.string.speak_mode_single_short),
+                        iconRes = R.drawable.ic_speak,
+                        active = speakMode == SpeakMode.SINGLE_ITEM,
+                        isRadio = true,
+                    ) {
+                        ToolSettings.setSpeakMode(this, SpeakMode.SINGLE_ITEM)
+                        Toast.makeText(this, R.string.speak_mode_single, Toast.LENGTH_SHORT).show()
+                    },
+                    EdgeLeafSpec(
+                        id = "speak_mode_sender",
+                        label = getString(R.string.speak_mode_sender_short),
+                        iconRes = R.drawable.ic_speak,
+                        active = speakMode == SpeakMode.SAME_SENDER,
+                        isRadio = true,
+                    ) {
+                        ToolSettings.setSpeakMode(this, SpeakMode.SAME_SENDER)
+                        Toast.makeText(this, R.string.speak_mode_sender, Toast.LENGTH_SHORT).show()
+                    },
+                    EdgeLeafSpec(
+                        id = "speak_mode_end",
+                        label = getString(R.string.speak_mode_end_short),
+                        iconRes = R.drawable.ic_speak,
+                        active = speakMode == SpeakMode.TO_END,
+                        isRadio = true,
+                    ) {
+                        ToolSettings.setSpeakMode(this, SpeakMode.TO_END)
+                        Toast.makeText(this, R.string.speak_mode_end, Toast.LENGTH_SHORT).show()
+                    },
+                    EdgeLeafSpec(
+                        id = "speak_engine",
+                        label = getString(
+                            if (speakEngine == SpeakEngine.POPUP) R.string.edge_speak_engine_popup
+                            else R.string.edge_speak_engine_on_screen,
+                        ),
+                        iconRes = R.drawable.ic_tools,
+                        active = speakEngine == SpeakEngine.POPUP,
+                    ) {
+                        val next = if (speakEngine == SpeakEngine.POPUP) SpeakEngine.ON_SCREEN else SpeakEngine.POPUP
+                        ToolSettings.setSpeakEngine(this, next)
+                        Toast.makeText(
+                            this,
+                            if (next == SpeakEngine.POPUP) R.string.speak_engine_popup else R.string.speak_engine_on_screen,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                    EdgeLeafSpec(
+                        id = "speak_auto_off",
+                        label = getString(R.string.edge_speak_auto_off),
+                        iconRes = R.drawable.ic_tools,
+                        active = speakAutoOff,
+                    ) {
+                        val next = !speakAutoOff
+                        ToolSettings.setSpeakAutoTurnOff(this, next)
+                        Toast.makeText(
+                            this,
+                            if (next) R.string.edge_speak_auto_off_on else R.string.edge_speak_auto_off_off,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                ),
+            ),
+            // Bottom static node: System tools
+            EdgeBranchSpec(
+                id = EdgeBranchId.SYSTEM,
+                label = getString(R.string.edge_branch_system),
+                iconRes = R.drawable.ic_system_tools,
+                activeCount = systemTools.count { prefs.getBoolean(enabledKey(it), false) },
+                children = systemTools.map(::toolLeaf),
+            ),
+        )
+    }
+
+    private fun toggleSelectToSpeakFromOverlay() {
+        if (!SelectToSpeak.isInstalled(this)) {
+            Toast.makeText(this, R.string.select_to_speak_not_installed, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!SelectToSpeak.available(this)) {
+            Toast.makeText(this, getString(R.string.select_to_speak_access_needed, ExtraDim.GRANT_COMMAND), Toast.LENGTH_LONG).show()
+            return
+        }
+        when (SelectToSpeak.toggle(this)) {
+            true -> Toast.makeText(this, R.string.select_to_speak_on, Toast.LENGTH_SHORT).show()
+            false -> Toast.makeText(this, R.string.select_to_speak_off, Toast.LENGTH_SHORT).show()
+            null -> Toast.makeText(this, R.string.select_to_speak_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun applyAppearance(view: View, layout: WindowManager.LayoutParams, tool: String, attached: Boolean = true) {
         val size = dp(ToolSettings.size(this, tool))
         val color = ToolSettings.color(this, tool)
@@ -671,9 +831,11 @@ class OverlayService : Service() {
         const val WIDGET_SPEAK = "speak"
         /** The radial switcher for all tools; not itself one of [ToolSettings.tools]. */
         const val WIDGET_MASTER = "master"
+        const val WIDGET_EDGE_TREE = "edge_tree"
         const val KEY_MASTER_ENABLED = "master_widget_enabled"
         /** Whether the wheel bubble is on screen right now; one home-widget tap flips it. */
         const val KEY_MASTER_SHOWN = "master_widget_shown"
+        const val KEY_EDGE_TREE_ENABLED = "edge_tree_enabled"
         const val KEY_PLAY_ENABLED = "play_widget_enabled"
         const val KEY_ROTATE_ENABLED = "rotate_widget_enabled"
         const val KEY_BRIGHTNESS_ENABLED = "brightness_widget_enabled"
@@ -728,11 +890,14 @@ class OverlayService : Service() {
 
         fun masterEnabled(context: Context) = ToolSettings.prefs(context).getBoolean(KEY_MASTER_ENABLED, true)
 
-        /** The service runs while any tool, or the master wheel bubble, should be on screen. */
+        fun edgeTreeEnabled(context: Context) =
+            ToolSettings.prefs(context).getBoolean(KEY_EDGE_TREE_ENABLED, false)
+
+        /** The service runs while any tool, the edge handle, or the master wheel bubble should be on screen. */
         fun masterShown(context: Context) =
             masterEnabled(context) && ToolSettings.prefs(context).getBoolean(KEY_MASTER_SHOWN, true)
 
-        fun shouldRun(context: Context) = masterShown(context) || anyWidgetEnabled(context)
+        fun shouldRun(context: Context) = edgeTreeEnabled(context) || masterShown(context) || anyWidgetEnabled(context)
 
         fun toolName(widget: String): Int = when (widget) {
             WIDGET_PLAY -> R.string.play_widget_title
