@@ -159,7 +159,9 @@ class OverlayService : Service() {
         }
         val tabsEnabled = prefs.getBoolean(KEY_TABS_ENABLED, false) && TabControls.accessibilityEnabled(this)
         val photosEnabled = prefs.getBoolean(KEY_PHOTOS_ENABLED, false) && PhotosCropService.accessibilityEnabled(this)
-        val macroToolsEnabled = (prefs.getBoolean(KEY_MACROS_ENABLED, false) || prefs.getBoolean(KEY_SNIPPETS_ENABLED, false)) &&
+        val macroToolsEnabled = (prefs.getBoolean(KEY_MACROS_ENABLED, false) ||
+            prefs.getBoolean(KEY_SNIPPETS_ENABLED, false) ||
+            prefs.getBoolean(KEY_SPEAK_ENABLED, false)) &&
             MacroAccessibilityService.accessibilityEnabled(this)
         if (masterBubble == null && bubble == null && rotateBubble == null && brightnessBubble == null &&
             !tabsEnabled && !photosEnabled && !macroToolsEnabled && tapCount == 0) stopSelf()
@@ -666,6 +668,7 @@ class OverlayService : Service() {
         const val WIDGET_PHOTOS = "photos"
         const val WIDGET_MACROS = "macros"
         const val WIDGET_SNIPPETS = "snippets"
+        const val WIDGET_SPEAK = "speak"
         /** The radial switcher for all tools; not itself one of [ToolSettings.tools]. */
         const val WIDGET_MASTER = "master"
         const val KEY_MASTER_ENABLED = "master_widget_enabled"
@@ -678,6 +681,7 @@ class OverlayService : Service() {
         const val KEY_PHOTOS_ENABLED = "photos_widget_enabled"
         const val KEY_MACROS_ENABLED = "macros_widget_enabled"
         const val KEY_SNIPPETS_ENABLED = "snippets_widget_enabled"
+        const val KEY_SPEAK_ENABLED = "speak_widget_enabled"
         private const val KEY_X = "bubble_x"
         private const val KEY_Y = "bubble_y"
         private const val KEY_ROTATE_X = "rotate_bubble_x"
@@ -707,7 +711,8 @@ class OverlayService : Service() {
             editor.apply()
         }
 
-        fun usesMacroAccess(widget: String) = widget == WIDGET_MACROS || widget == WIDGET_SNIPPETS
+        fun usesMacroAccess(widget: String) =
+            widget == WIDGET_MACROS || widget == WIDGET_SNIPPETS || widget == WIDGET_SPEAK
 
         fun enabledKey(widget: String): String = when (widget) {
             WIDGET_PLAY -> KEY_PLAY_ENABLED
@@ -717,6 +722,7 @@ class OverlayService : Service() {
             WIDGET_PHOTOS -> KEY_PHOTOS_ENABLED
             WIDGET_MACROS -> KEY_MACROS_ENABLED
             WIDGET_SNIPPETS -> KEY_SNIPPETS_ENABLED
+            WIDGET_SPEAK -> KEY_SPEAK_ENABLED
             else -> error("Unknown widget: $widget")
         }
 
@@ -736,6 +742,7 @@ class OverlayService : Service() {
             WIDGET_PHOTOS -> R.string.photos_widget_title
             WIDGET_MACROS -> R.string.macros_widget_title
             WIDGET_SNIPPETS -> R.string.snippets_widget_title
+            WIDGET_SPEAK -> R.string.speak_widget_title
             else -> error("Unknown widget: $widget")
         }
 
@@ -747,6 +754,7 @@ class OverlayService : Service() {
             WIDGET_PHOTOS -> R.drawable.ic_crop
             WIDGET_MACROS -> R.drawable.ic_macro
             WIDGET_SNIPPETS -> R.drawable.ic_snippets
+            WIDGET_SPEAK -> R.drawable.ic_speak
             else -> 0
         }
 
