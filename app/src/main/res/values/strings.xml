@@ -173,4 +173,25 @@
     <string name="select_to_speak_failed">Could not toggle Select to Speak.</string>
     <string name="select_to_speak_not_installed">Select to Speak is not installed on this device.</string>
     <string name="select_to_speak_access_needed">Select to Speak toggle needs a one-time grant from a computer. Connect the phone with USB or wireless debugging and run: %1$s</string>
+    <string name="speak_widget_title">Hover speak</string>
+    <string name="speak_widget_description">Drag onto any message or text block and double-tap to turn on Select to Speak and read it aloud. Tap or hold the bubble to switch between this item, same sender, or to the end of the conversation.</string>
+    <string name="speak_bubble_description">Hover speak bubble. Drag onto a message and double-tap to read aloud, or hold to choose reading mode.</string>
+    <string name="speak_mode_label">Default reading mode</string>
+    <string name="speak_mode_single">This element / message</string>
+    <string name="speak_mode_sender">Same sender’s messages</string>
+    <string name="speak_mode_end">To end of conversation</string>
+    <string name="speak_mode_single_short">This item</string>
+    <string name="speak_mode_sender_short">Same sender</string>
+    <string name="speak_mode_end_short">To end</string>
+    <string name="speak_engine_label">Select to Speak method</string>
+    <string name="speak_engine_popup">Select to Speak popup (supports scrolling)</string>
+    <string name="speak_engine_on_screen">On-screen Select to Speak (single screen / OCR)</string>
+    <string name="speak_auto_turn_off">Turn Select to Speak off when reading ends</string>
+    <string name="speak_hide_short">Hide</string>
+    <string name="speak_hide_description">Hide Hover speak bubble</string>
+    <string name="speak_collecting">Collecting messages (%1$d)…</string>
+    <string name="speak_cancelled">Reading cancelled</string>
+    <string name="speak_nothing_found">No readable element found under the bubble.</string>
+    <string name="speak_launch_failed">Could not start Select to Speak.</string>
+    <string name="speak_shortcut_ready">Select to Speak is on. Tap its floating button to read.</string>
 </resources>

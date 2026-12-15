@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var photosSwitch: Switch
     private lateinit var macrosSwitch: Switch
     private lateinit var snippetsSwitch: Switch
+    private lateinit var speakSwitch: Switch
     private lateinit var masterSwitch: Switch
     private lateinit var selectToSpeakButton: Button
     private var activeToast: Toast? = null
@@ -99,6 +100,7 @@ class MainActivity : Activity() {
         photosSwitch = addWidgetRow(root, R.string.photos_widget_title, R.string.photos_widget_description)
         macrosSwitch = addWidgetRow(root, R.string.macros_widget_title, R.string.macros_widget_description)
         snippetsSwitch = addWidgetRow(root, R.string.snippets_widget_title, R.string.snippets_widget_description)
+        speakSwitch = addWidgetRow(root, R.string.speak_widget_title, R.string.speak_widget_description)
         root.addView(Button(this).apply {
             text = getString(R.string.add_home_widget)
             setOnClickListener {
@@ -165,6 +167,7 @@ class MainActivity : Activity() {
             R.string.photos_widget_title -> OverlayService.WIDGET_PHOTOS
             R.string.macros_widget_title -> OverlayService.WIDGET_MACROS
             R.string.snippets_widget_title -> OverlayService.WIDGET_SNIPPETS
+            R.string.speak_widget_title -> OverlayService.WIDGET_SPEAK
             R.string.master_widget_title -> OverlayService.WIDGET_MASTER
             else -> OverlayService.WIDGET_TABS
         }
@@ -222,6 +225,9 @@ class MainActivity : Activity() {
                     direction.text = getString(if (reversed) R.string.tab_direction_reversed else R.string.tab_direction_default)
                 }
             })
+        }
+        if (tool == OverlayService.WIDGET_SPEAK) {
+            addSpeakSettings(card, ::label)
         }
         val minimumSize = ToolSettings.minSize(tool)
         val maximumSize = ToolSettings.maxSize(tool)
@@ -319,6 +325,7 @@ class MainActivity : Activity() {
         photosSwitch.setOnCheckedChangeListener(null)
         macrosSwitch.setOnCheckedChangeListener(null)
         snippetsSwitch.setOnCheckedChangeListener(null)
+        speakSwitch.setOnCheckedChangeListener(null)
         masterSwitch.setOnCheckedChangeListener(null)
         masterSwitch.isChecked = overlayReady && OverlayService.masterEnabled(this)
         masterSwitch.isEnabled = overlayReady
@@ -336,6 +343,8 @@ class MainActivity : Activity() {
         macrosSwitch.isEnabled = overlayReady && macroAccess
         snippetsSwitch.isChecked = macroAccess && prefs.getBoolean(OverlayService.KEY_SNIPPETS_ENABLED, false)
         snippetsSwitch.isEnabled = overlayReady && macroAccess
+        speakSwitch.isChecked = macroAccess && prefs.getBoolean(OverlayService.KEY_SPEAK_ENABLED, false)
+        speakSwitch.isEnabled = overlayReady && macroAccess
         playSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_PLAY, enabled) }
         rotateSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_ROTATE, enabled) }
         brightnessSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_BRIGHTNESS, enabled) }
@@ -343,6 +352,7 @@ class MainActivity : Activity() {
         photosSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_PHOTOS, enabled) }
         macrosSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_MACROS, enabled) }
         snippetsSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_SNIPPETS, enabled) }
+        speakSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_SPEAK, enabled) }
         masterSwitch.setOnCheckedChangeListener { _, enabled -> toggleMaster(enabled) }
         refreshSelectToSpeakButton()
     }
@@ -441,6 +451,62 @@ class MainActivity : Activity() {
             .apply()
         if (OverlayService.shouldRun(this)) OverlayService.start(this) else OverlayService.stop(this)
         refreshControls()
+    }
+
+    private fun addSpeakSettings(card: LinearLayout, label: (String) -> TextView) {
+        val modes = listOf(
+            SpeakMode.SINGLE_ITEM to R.string.speak_mode_single,
+            SpeakMode.SAME_SENDER to R.string.speak_mode_sender,
+            SpeakMode.TO_END to R.string.speak_mode_end,
+        )
+        label(getString(R.string.speak_mode_label))
+        val modeSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                modes.map { getString(it.second) },
+            )
+            setSelection(modes.indexOfFirst { it.first == ToolSettings.speakMode(this@MainActivity) }.coerceAtLeast(0))
+            contentDescription = getString(R.string.speak_mode_label)
+        }
+        card.addView(modeSpinner)
+        modeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                ToolSettings.setSpeakMode(this@MainActivity, modes[position].first)
+            }
+        }
+
+        val engines = listOf(
+            SpeakEngine.POPUP to R.string.speak_engine_popup,
+            SpeakEngine.ON_SCREEN to R.string.speak_engine_on_screen,
+        )
+        label(getString(R.string.speak_engine_label))
+        val engineSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                engines.map { getString(it.second) },
+            )
+            setSelection(engines.indexOfFirst { it.first == ToolSettings.speakEngine(this@MainActivity) }.coerceAtLeast(0))
+            contentDescription = getString(R.string.speak_engine_label)
+        }
+        card.addView(engineSpinner)
+        engineSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                ToolSettings.setSpeakEngine(this@MainActivity, engines[position].first)
+            }
+        }
+
+        card.addView(Switch(this).apply {
+            text = getString(R.string.speak_auto_turn_off)
+            isChecked = ToolSettings.speakAutoTurnOff(this@MainActivity)
+            setPadding(0, dp(10), 0, dp(4))
+            setOnCheckedChangeListener { _, enabled ->
+                ToolSettings.setSpeakAutoTurnOff(this@MainActivity, enabled)
+            }
+        })
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

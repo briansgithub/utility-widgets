@@ -10,7 +10,7 @@ object ToolSettings {
     val tools = listOf(
         OverlayService.WIDGET_PLAY, OverlayService.WIDGET_ROTATE, OverlayService.WIDGET_BRIGHTNESS,
         OverlayService.WIDGET_TABS, OverlayService.WIDGET_PHOTOS, OverlayService.WIDGET_MACROS,
-        OverlayService.WIDGET_SNIPPETS,
+        OverlayService.WIDGET_SNIPPETS, OverlayService.WIDGET_SPEAK,
     )
 
     fun taps(context: Context, tool: String): Int {
@@ -31,6 +31,7 @@ object ToolSettings {
             ))
             OverlayService.WIDGET_MACROS -> 6
             OverlayService.WIDGET_SNIPPETS -> 7
+            OverlayService.WIDGET_SPEAK -> 8
             else -> MAX_TAPS
         }
         return prefs.getInt("${tool}_taps", default).coerceIn(1, MAX_TAPS)
@@ -51,6 +52,7 @@ object ToolSettings {
         .getInt("${tool}_size", when (tool) {
             OverlayService.WIDGET_BRIGHTNESS -> 96
             OverlayService.WIDGET_SNIPPETS -> 44
+            OverlayService.WIDGET_SPEAK -> 48
             OverlayService.WIDGET_MASTER -> 48
             else -> 56
         })
@@ -65,8 +67,34 @@ object ToolSettings {
         OverlayService.WIDGET_TABS -> 0xFF919191.toInt()
         OverlayService.WIDGET_PHOTOS -> 0xFF188038.toInt()
         OverlayService.WIDGET_SNIPPETS -> 0xFF405ABA.toInt()
+        OverlayService.WIDGET_SPEAK -> 0xFF5E35B1.toInt()
         else -> DEFAULT_COLOR
     }
 
     fun prefs(context: Context) = context.getSharedPreferences(OverlayService.PREFS, Context.MODE_PRIVATE)
+
+    const val KEY_SPEAK_MODE = "speak_mode"
+    const val KEY_SPEAK_ENGINE = "speak_engine"
+    const val KEY_SPEAK_AUTO_OFF = "speak_auto_turn_off"
+
+    fun speakMode(context: Context): SpeakMode =
+        SpeakMode.fromPref(prefs(context).getString(KEY_SPEAK_MODE, SpeakMode.SINGLE_ITEM.prefValue))
+
+    fun setSpeakMode(context: Context, mode: SpeakMode) {
+        prefs(context).edit().putString(KEY_SPEAK_MODE, mode.prefValue).apply()
+    }
+
+    fun speakEngine(context: Context): SpeakEngine =
+        SpeakEngine.fromPref(prefs(context).getString(KEY_SPEAK_ENGINE, SpeakEngine.POPUP.prefValue))
+
+    fun setSpeakEngine(context: Context, engine: SpeakEngine) {
+        prefs(context).edit().putString(KEY_SPEAK_ENGINE, engine.prefValue).apply()
+    }
+
+    fun speakAutoTurnOff(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SPEAK_AUTO_OFF, false)
+
+    fun setSpeakAutoTurnOff(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SPEAK_AUTO_OFF, enabled).apply()
+    }
 }

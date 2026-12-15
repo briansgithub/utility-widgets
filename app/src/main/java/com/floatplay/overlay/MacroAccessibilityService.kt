@@ -29,6 +29,8 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var overlay: MacroOverlay
     private lateinit var snippetOverlay: MacroOverlay
+    private lateinit var speakOverlay: HoverSpeakOverlay
+    private lateinit var speakController: HoverSpeakController
     private lateinit var playback: MacroPlayback
     private lateinit var batch: MacroBatch
     private lateinit var store: MacroStore
@@ -49,7 +51,8 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     private var runItem: MacroItem? = null
     private var macrosActive = false
     private var snippetsActive = false
-    private val active get() = macrosActive || snippetsActive
+    private var speakActive = false
+    private val active get() = macrosActive || snippetsActive || speakActive
     private var collapsed = true
     private var teaching = false
     private var teachGeneration = 0
@@ -64,6 +67,18 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
         snippetOverlay = MacroOverlay(this, OverlayService.WIDGET_SNIPPETS) {
             if (marking != null) refreshTargets()
         }
+        speakOverlay = HoverSpeakOverlay(
+            context = this,
+            onHover = { x, y -> speakController.previewAt(x, y) },
+            onHoverEnd = {
+                speakOverlay.bubbleCenter()?.let { (cx, cy) ->
+                    speakController.previewAt(cx, cy, autoClearMs = 1200L)
+                }
+            },
+            onDoubleTap = { x, y -> speakController.trigger(x, y) },
+            spokes = ::speakSpokes,
+        )
+        speakController = HoverSpeakController(this, handler, speakOverlay, ::activeSpeakRoot)
         store = MacroStore(this)
         saved = try {
             store.load()
@@ -86,9 +101,10 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
 
     override fun onSharedPreferenceChanged(prefs: SharedPreferences?, key: String?) {
         when (key) {
-            OverlayService.KEY_MACROS_ENABLED, OverlayService.KEY_SNIPPETS_ENABLED -> sync()
+            OverlayService.KEY_MACROS_ENABLED, OverlayService.KEY_SNIPPETS_ENABLED, OverlayService.KEY_SPEAK_ENABLED -> sync()
             "macros_size", "macros_color" -> render()
             "snippets_size", "snippets_color" -> renderSnippets()
+            "speak_size", "speak_color" -> if (speakActive) speakOverlay.show()
             MacroStore.SNIPPETS_REVISION -> reloadSnippets()
         }
     }
@@ -98,6 +114,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
         val allowed = overlayAllowed()
         val macros = allowed && prefs.getBoolean(OverlayService.KEY_MACROS_ENABLED, false)
         val showSnippets = allowed && prefs.getBoolean(OverlayService.KEY_SNIPPETS_ENABLED, false)
+        val showSpeak = allowed && prefs.getBoolean(OverlayService.KEY_SPEAK_ENABLED, false)
         if (macros != macrosActive) {
             macrosActive = macros
             if (macros) {
@@ -117,6 +134,14 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
                 if (marking != null) refreshTargets()
             }
         }
+        if (showSpeak != speakActive) {
+            speakActive = showSpeak
+            if (showSpeak) speakOverlay.show()
+            else {
+                speakController.cancel()
+                speakOverlay.clear()
+            }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -129,6 +154,11 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
         if (snippetsActive) {
             snippetOverlay.clear()
             renderSnippets()
+        }
+        if (speakActive) {
+            speakController.cancel()
+            speakOverlay.clear()
+            speakOverlay.show()
         }
     }
 
@@ -157,10 +187,13 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     private fun deactivate() {
         macrosActive = false
         snippetsActive = false
+        speakActive = false
         cancelOperations(keepRecording = false)
+        speakController.cancel()
         handler.removeCallbacks(refresh)
         overlay.clear()
         snippetOverlay.clear()
+        speakOverlay.clear()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -173,6 +206,9 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
         if (!overlayAllowed()) {
             deactivate()
             return
+        }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            speakController.onForegroundWindowChanged(event.packageName?.toString())
         }
         if (!macrosActive) return
         val currentCapture = capture
@@ -286,6 +322,39 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     private fun renderSnippets() {
         if (!snippetsActive) return
         snippetOverlay.snippetBubble(::snippetSpokes)
+    }
+
+    private fun activeSpeakRoot(): AccessibilityNodeInfo? {
+        if (!active || !overlayAllowed() || getSystemService(KeyguardManager::class.java).isKeyguardLocked) return null
+        val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        val focusedApp = apps.filter { it.isActive || it.isFocused }.maxByOrNull { it.layer }
+            ?: apps.maxByOrNull { it.layer }
+            ?: return null
+        return focusedApp.root
+    }
+
+    private fun speakSpokes(x: Int, y: Int): List<SnippetWheel.Spoke> {
+        val current = ToolSettings.speakMode(this)
+        fun modeSpoke(mode: SpeakMode, labelRes: Int, descRes: Int): SnippetWheel.Spoke {
+            val base = getString(labelRes)
+            val label = if (current == mode) "● $base" else base
+            return SnippetWheel.Spoke(label, getString(descRes), secondary = current != mode) {
+                ToolSettings.setSpeakMode(this, mode)
+                speakController.trigger(x, y, mode)
+            }
+        }
+        return listOf(
+            modeSpoke(SpeakMode.SINGLE_ITEM, R.string.speak_mode_single_short, R.string.speak_mode_single),
+            modeSpoke(SpeakMode.SAME_SENDER, R.string.speak_mode_sender_short, R.string.speak_mode_sender),
+            modeSpoke(SpeakMode.TO_END, R.string.speak_mode_end_short, R.string.speak_mode_end),
+            SnippetWheel.Spoke(
+                label = getString(R.string.speak_hide_short),
+                description = getString(R.string.speak_hide_description),
+                secondary = true,
+            ) {
+                ToolSettings.prefs(this).edit().putBoolean(OverlayService.KEY_SPEAK_ENABLED, false).apply()
+            },
+        )
     }
 
     private fun snippetSpokes(): List<SnippetWheel.Spoke> {
