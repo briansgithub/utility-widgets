@@ -174,8 +174,8 @@
     <string name="select_to_speak_not_installed">Select to Speak is not installed on this device.</string>
     <string name="select_to_speak_access_needed">Select to Speak toggle needs a one-time grant from a computer. Connect the phone with USB or wireless debugging and run: %1$s</string>
     <string name="speak_widget_title">Hover speak</string>
-    <string name="speak_widget_description">Drag onto any message or text block and double-tap to turn on Select to Speak and read it aloud. Tap or hold the bubble to switch between this item, same sender, or to the end of the conversation.</string>
-    <string name="speak_bubble_description">Hover speak bubble. Drag onto a message and double-tap to read aloud, or hold to choose reading mode.</string>
+    <string name="speak_widget_description">Drag onto any message or text block and single-tap to read it aloud. Hold the bubble (or use the Edge tree Speak branch) to switch between This item, Same sender, or To end of conversation.</string>
+    <string name="speak_bubble_description">Hover speak bubble. Drag onto a message and single-tap to read aloud, or hold to choose reading mode.</string>
     <string name="speak_mode_label">Default reading mode</string>
     <string name="speak_mode_single">This element / message</string>
     <string name="speak_mode_sender">Same sender’s messages</string>

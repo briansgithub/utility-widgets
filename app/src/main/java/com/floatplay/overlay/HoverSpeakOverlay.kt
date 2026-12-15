@@ -26,14 +26,14 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 
 /**
- * Floating Hover Speak bubble: drag over any UI element to highlight it, double-tap to read
- * aloud immediately using the active mode, or tap / press-and-hold to pick a reading mode.
+ * Floating Hover Speak bubble: drag over any UI element to highlight it, single-tap to read
+ * aloud immediately using the active mode, or press-and-hold to pick a reading mode.
  */
 internal class HoverSpeakOverlay(
     private val context: Context,
     private val onHover: (Int, Int) -> Unit,
     private val onHoverEnd: () -> Unit,
-    private val onDoubleTap: (Int, Int) -> Unit,
+    private val onTap: (Int, Int) -> Unit,
     private val spokes: (Int, Int) -> List<SnippetWheel.Spoke>,
 ) {
     private val manager = context.getSystemService(WindowManager::class.java)
@@ -241,9 +241,7 @@ internal class HoverSpeakOverlay(
         var startY = 0
         var dragged = false
         var held = false
-        var lastTapAt = 0L
         val slop = ViewConfiguration.get(context).scaledTouchSlop
-        val doubleTapTimeout = ViewConfiguration.getDoubleTapTimeout().toLong().coerceIn(220L, 380L)
 
         fun settle(active: Boolean, scale: Float = 1f) {
             view.animate().cancel()
@@ -260,13 +258,8 @@ internal class HoverSpeakOverlay(
             wheel.show(PointF(cx.toFloat(), cy.toFloat()), safe, spokes(cx, cy), accent, accentText, sticky)
         }
 
-        val singleTapTask = Runnable {
-            openWheel(sticky = true)
-        }
         val holdTask = Runnable {
             held = true
-            handler.removeCallbacks(singleTapTask)
-            lastTapAt = 0L
             view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             view.animate().scaleX(1.06f).scaleY(1.06f).setDuration(90).start()
             openWheel(sticky = false)
@@ -292,9 +285,7 @@ internal class HoverSpeakOverlay(
                     } else if (dragged || dx * dx + dy * dy > slop * slop) {
                         if (!dragged) {
                             dragged = true
-                            lastTapAt = 0L
                             handler.removeCallbacks(holdTask)
-                            handler.removeCallbacks(singleTapTask)
                             view.animate().scaleX(1.04f).scaleY(1.04f).setDuration(80).start()
                         }
                         params.x = startX + dx.roundToInt()
@@ -322,18 +313,9 @@ internal class HoverSpeakOverlay(
                             onHoverEnd()
                         }
                         else -> {
-                            val now = event.eventTime
-                            if (lastTapAt > 0L && now - lastTapAt <= doubleTapTimeout) {
-                                handler.removeCallbacks(singleTapTask)
-                                lastTapAt = 0L
-                                target.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                pulse(target)
-                                bubbleCenter()?.let { (cx, cy) -> onDoubleTap(cx, cy) }
-                            } else {
-                                lastTapAt = now
-                                handler.removeCallbacks(singleTapTask)
-                                handler.postDelayed(singleTapTask, doubleTapTimeout)
-                            }
+                            target.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                            pulse(target)
+                            bubbleCenter()?.let { (cx, cy) -> onTap(cx, cy) }
                         }
                     }
                 }

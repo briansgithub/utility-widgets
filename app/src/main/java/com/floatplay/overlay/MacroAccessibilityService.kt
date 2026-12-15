@@ -75,7 +75,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
                     speakController.previewAt(cx, cy, autoClearMs = 1200L)
                 }
             },
-            onDoubleTap = { x, y -> speakController.trigger(x, y) },
+            onTap = { x, y -> speakController.trigger(x, y) },
             spokes = ::speakSpokes,
         )
         speakController = HoverSpeakController(this, handler, speakOverlay, ::activeSpeakRoot)

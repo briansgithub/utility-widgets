@@ -298,15 +298,7 @@ internal class HoverSpeakController(
             showToast(service.getString(R.string.select_to_speak_not_installed))
             return
         }
-        val wasActive = SelectToSpeak.isActive(service)
-        if (!wasActive && SelectToSpeak.available(service)) {
-            SelectToSpeak.controller(service)?.setActive(true)
-            if (ToolSettings.speakAutoTurnOff(service)) {
-                restoreSelectToSpeakOff = true
-                popupSeen = false
-            }
-        }
-
+        // Launch SelectToSpeakPopupActivity directly without enabling Android's edge-stuck system shortcut.
         val safeText = if (text.length > MAX_INTENT_CHARS) text.substring(0, MAX_INTENT_CHARS) else text
         val component = ComponentName(SelectToSpeak.DEFAULT_PACKAGE, POPUP_ACTIVITY_CLASS)
         val processIntent = Intent(Intent.ACTION_PROCESS_TEXT).apply {

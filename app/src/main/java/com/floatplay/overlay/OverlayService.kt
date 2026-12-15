@@ -478,9 +478,6 @@ class OverlayService : Service() {
         val uiUxTools = listOf(WIDGET_TABS, WIDGET_PHOTOS, WIDGET_MACROS, WIDGET_SNIPPETS)
         val systemTools = listOf(WIDGET_PLAY, WIDGET_ROTATE, WIDGET_BRIGHTNESS)
         val speakMode = ToolSettings.speakMode(this)
-        val speakEngine = ToolSettings.speakEngine(this)
-        val speakAutoOff = ToolSettings.speakAutoTurnOff(this)
-        val s2sActive = SelectToSpeak.isActive(this)
         val hoverSpeakActive = prefs.getBoolean(KEY_SPEAK_ENABLED, false)
 
         return listOf(
@@ -492,12 +489,12 @@ class OverlayService : Service() {
                 activeCount = uiUxTools.count { prefs.getBoolean(enabledKey(it), false) },
                 children = uiUxTools.map(::toolLeaf),
             ),
-            // Middle static node: Hover speak (direct toggle) + speak-aloud settings children
+            // Middle static node: bespoke Hover speak floating widget + its 3 speak-aloud modes
             EdgeBranchSpec(
                 id = EdgeBranchId.HOVER_SPEAK,
                 label = getString(R.string.edge_branch_speak),
                 iconRes = R.drawable.ic_speak,
-                activeCount = if (s2sActive) 1 else 0,
+                activeCount = 0,
                 directActive = hoverSpeakActive,
                 accentColor = ToolSettings.color(this, WIDGET_SPEAK),
                 directAction = {
@@ -506,23 +503,13 @@ class OverlayService : Service() {
                 },
                 children = listOf(
                     EdgeLeafSpec(
-                        id = "select_to_speak",
-                        label = getString(R.string.edge_speak_select_to_speak),
-                        iconRes = R.drawable.ic_s2s_service,
-                        active = s2sActive,
-                        accentColor = 0xFF0B8A7A.toInt(),
-                    ) {
-                        toggleSelectToSpeakFromOverlay()
-                    },
-                    EdgeLeafSpec(
                         id = "speak_mode_single",
                         label = getString(R.string.speak_mode_single_short),
                         iconRes = R.drawable.ic_mode_single,
                         active = speakMode == SpeakMode.SINGLE_ITEM,
                         isRadio = true,
                     ) {
-                        ToolSettings.setSpeakMode(this, SpeakMode.SINGLE_ITEM)
-                        Toast.makeText(this, R.string.speak_mode_single, Toast.LENGTH_SHORT).show()
+                        selectSpeakModeFromEdge(SpeakMode.SINGLE_ITEM, R.string.speak_mode_single)
                     },
                     EdgeLeafSpec(
                         id = "speak_mode_sender",
@@ -531,8 +518,7 @@ class OverlayService : Service() {
                         active = speakMode == SpeakMode.SAME_SENDER,
                         isRadio = true,
                     ) {
-                        ToolSettings.setSpeakMode(this, SpeakMode.SAME_SENDER)
-                        Toast.makeText(this, R.string.speak_mode_sender, Toast.LENGTH_SHORT).show()
+                        selectSpeakModeFromEdge(SpeakMode.SAME_SENDER, R.string.speak_mode_sender)
                     },
                     EdgeLeafSpec(
                         id = "speak_mode_end",
@@ -541,39 +527,7 @@ class OverlayService : Service() {
                         active = speakMode == SpeakMode.TO_END,
                         isRadio = true,
                     ) {
-                        ToolSettings.setSpeakMode(this, SpeakMode.TO_END)
-                        Toast.makeText(this, R.string.speak_mode_end, Toast.LENGTH_SHORT).show()
-                    },
-                    EdgeLeafSpec(
-                        id = "speak_engine",
-                        label = getString(
-                            if (speakEngine == SpeakEngine.POPUP) R.string.edge_speak_engine_popup
-                            else R.string.edge_speak_engine_on_screen,
-                        ),
-                        iconRes = R.drawable.ic_mode_popup,
-                        active = speakEngine == SpeakEngine.POPUP,
-                    ) {
-                        val next = if (speakEngine == SpeakEngine.POPUP) SpeakEngine.ON_SCREEN else SpeakEngine.POPUP
-                        ToolSettings.setSpeakEngine(this, next)
-                        Toast.makeText(
-                            this,
-                            if (next == SpeakEngine.POPUP) R.string.speak_engine_popup else R.string.speak_engine_on_screen,
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    },
-                    EdgeLeafSpec(
-                        id = "speak_auto_off",
-                        label = getString(R.string.edge_speak_auto_off),
-                        iconRes = R.drawable.ic_auto_off,
-                        active = speakAutoOff,
-                    ) {
-                        val next = !speakAutoOff
-                        ToolSettings.setSpeakAutoTurnOff(this, next)
-                        Toast.makeText(
-                            this,
-                            if (next) R.string.edge_speak_auto_off_on else R.string.edge_speak_auto_off_off,
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                        selectSpeakModeFromEdge(SpeakMode.TO_END, R.string.speak_mode_end)
                     },
                 ),
             ),
@@ -588,20 +542,13 @@ class OverlayService : Service() {
         )
     }
 
-    private fun toggleSelectToSpeakFromOverlay() {
-        if (!SelectToSpeak.isInstalled(this)) {
-            Toast.makeText(this, R.string.select_to_speak_not_installed, Toast.LENGTH_LONG).show()
-            return
+    private fun selectSpeakModeFromEdge(mode: SpeakMode, labelRes: Int) {
+        ToolSettings.setSpeakMode(this, mode)
+        if (!ToolSettings.prefs(this).getBoolean(KEY_SPEAK_ENABLED, false)) {
+            toggleTool(WIDGET_SPEAK)
+            syncTools()
         }
-        if (!SelectToSpeak.available(this)) {
-            Toast.makeText(this, getString(R.string.select_to_speak_access_needed, ExtraDim.GRANT_COMMAND), Toast.LENGTH_LONG).show()
-            return
-        }
-        when (SelectToSpeak.toggle(this)) {
-            true -> Toast.makeText(this, R.string.select_to_speak_on, Toast.LENGTH_SHORT).show()
-            false -> Toast.makeText(this, R.string.select_to_speak_off, Toast.LENGTH_SHORT).show()
-            null -> Toast.makeText(this, R.string.select_to_speak_failed, Toast.LENGTH_SHORT).show()
-        }
+        Toast.makeText(this, labelRes, Toast.LENGTH_SHORT).show()
     }
 
     private fun applyAppearance(view: View, layout: WindowManager.LayoutParams, tool: String, attached: Boolean = true) {
