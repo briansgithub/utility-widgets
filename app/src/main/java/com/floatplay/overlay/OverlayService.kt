@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -481,7 +483,16 @@ class OverlayService : Service() {
         val hoverSpeakActive = prefs.getBoolean(KEY_SPEAK_ENABLED, false)
 
         return listOf(
-            // Topmost static node: UI/UX improvement tools
+            // Topmost static node: Quick Journal voice recording (LarkBridge Journal)
+            EdgeBranchSpec(
+                id = EdgeBranchId.JOURNAL,
+                label = getString(R.string.edge_branch_journal),
+                iconRes = R.drawable.ic_journal,
+                activeCount = 0,
+                directAction = ::launchQuickJournal,
+                children = emptyList(),
+            ),
+            // Second static node: UI/UX improvement tools
             EdgeBranchSpec(
                 id = EdgeBranchId.UI_UX,
                 label = getString(R.string.edge_branch_ui_ux),
@@ -540,6 +551,20 @@ class OverlayService : Service() {
                 children = systemTools.map(::toolLeaf),
             ),
         )
+    }
+
+    private fun launchQuickJournal() {
+        val intent = Intent().apply {
+            component = ComponentName(LARKBRIDGE_JOURNAL_PACKAGE, LARKBRIDGE_QUICK_JOURNAL_ACTIVITY)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.edge_journal_not_installed, Toast.LENGTH_SHORT).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(this, R.string.edge_journal_not_installed, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun selectSpeakModeFromEdge(mode: SpeakMode, labelRes: Int) {
@@ -874,5 +899,8 @@ class OverlayService : Service() {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             return ToolSettings.tools.any { prefs.getBoolean(enabledKey(it), false) }
         }
+
+        private const val LARKBRIDGE_JOURNAL_PACKAGE = "dev.larkbridge.journal"
+        private const val LARKBRIDGE_QUICK_JOURNAL_ACTIVITY = "dev.larkbridge.journal.QuickJournalActivity"
     }
 }

@@ -22,6 +22,14 @@ class EdgeTreeModelTest {
 
     private fun sampleBranches(): List<EdgeBranchSpec> = listOf(
         EdgeBranchSpec(
+            id = EdgeBranchId.JOURNAL,
+            label = "Journal",
+            iconRes = 0,
+            activeCount = 0,
+            directAction = {},
+            children = emptyList(),
+        ),
+        EdgeBranchSpec(
             id = EdgeBranchId.UI_UX,
             label = "UI/UX tools",
             iconRes = 0,
@@ -56,10 +64,11 @@ class EdgeTreeModelTest {
         val rootY = safe.top + (safe.height * 0.74f).toInt()
         val layout = EdgeTreeLayout(0, rootY, EdgeSide.LEFT, safe, sampleBranches(), metrics)
 
-        assertEquals(3, layout.col1Rects.size)
-        // Verify static vertical order: Top = UI_UX, Middle = HOVER_SPEAK, Bottom = SYSTEM.
+        assertEquals(4, layout.col1Rects.size)
+        // Verify static vertical order: Top = JOURNAL, then UI_UX, HOVER_SPEAK, Bottom = SYSTEM.
         assertTrue(layout.col1Rects[0].bottom < layout.col1Rects[1].top)
         assertTrue(layout.col1Rects[1].bottom < layout.col1Rects[2].top)
+        assertTrue(layout.col1Rects[2].bottom < layout.col1Rects[3].top)
 
         for (branch in EdgeBranchId.entries) {
             val parent = layout.branchRect(branch)!!
@@ -67,6 +76,10 @@ class EdgeTreeModelTest {
             assertTrue(parent.top >= safe.top && parent.bottom <= safe.bottom)
 
             val leaves = layout.col2RectsFor(branch)
+            if (branch == EdgeBranchId.JOURNAL) {
+                assertTrue(leaves.isEmpty())
+                continue
+            }
             assertTrue(leaves.isNotEmpty())
             for (leaf in leaves) {
                 assertTrue("Leaf must sit right of Column 1 on left edge", leaf.left > parent.right)
@@ -137,5 +150,25 @@ class EdgeTreeModelTest {
         val leaves = layout.col2RectsFor(EdgeBranchId.HOVER_SPEAK)
         assertTrue(leaves.first().left > mid.right)
         assertTrue(leaves.first().right <= narrow.right)
+    }
+
+    @Test fun journalTopNodeSitsAboveUiUxAndStaysDirectActionPastCol1() {
+        val rootY = safe.top + safe.height / 2
+        val layout = EdgeTreeLayout(0, rootY, EdgeSide.LEFT, safe, sampleBranches(), metrics)
+
+        val journal = layout.branchRect(EdgeBranchId.JOURNAL)!!
+        val uiUx = layout.branchRect(EdgeBranchId.UI_UX)!!
+        assertTrue("Journal node must sit above UI/UX", journal.bottom < uiUx.top)
+        assertTrue(layout.col2RectsFor(EdgeBranchId.JOURNAL).isEmpty())
+
+        assertEquals(
+            EdgeHit.Branch(EdgeBranchId.JOURNAL),
+            layout.hitTest(journal.centerX, journal.centerY, null, false),
+        )
+        // Sliding further inward into Zone 2 while Journal is active still resolves to Branch(JOURNAL).
+        assertEquals(
+            EdgeHit.Branch(EdgeBranchId.JOURNAL),
+            layout.hitTest(journal.right + metrics.col2Gap + 40, journal.centerY, EdgeBranchId.JOURNAL, false),
+        )
     }
 }

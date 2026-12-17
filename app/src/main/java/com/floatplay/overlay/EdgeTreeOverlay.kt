@@ -29,7 +29,7 @@ import kotlin.math.roundToInt
 
 /**
  * Zero-delay movable bezel handle (default lower-left) that expands horizontally into a
- * 2-level tree with 3 static Level-1 branches (UI/UX tools, Hover speak, System tools).
+ * 2-level tree with 4 static Level-1 branches (Journal, UI/UX tools, Hover speak, System tools).
  *
  * - Slide inward immediately (0 ms delay) → drag through Zone 1 → Zone 2 and release to toggle.
  * - Quick tap → opens sticky multi-toggle mode (tap outside to close).
@@ -376,7 +376,7 @@ internal class EdgeTreeOverlay(
         if (leafIdx in spec.children.indices) {
             spec.children[leafIdx].onSelect()
         } else if (!inZone2 && spec.directAction != null) {
-            // Releasing directly on the Middle "Hover speak" branch toggles Hover speak ON/OFF.
+            // Releasing directly on a branch with a direct action (Journal or Hover speak) invokes it.
             spec.directAction.invoke()
         }
     }
@@ -411,6 +411,11 @@ internal class EdgeTreeOverlay(
             val chip = buildBranchChip(branch)
             chip.setOnClickListener {
                 layer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                if (branch.directAction != null && branch.children.isEmpty()) {
+                    dismissTree()
+                    branch.directAction.invoke()
+                    return@setOnClickListener
+                }
                 if (branch.directAction != null) {
                     branch.directAction.invoke()
                 }
