@@ -76,7 +76,29 @@ data class EdgeTreeMetrics(
     val col2Spacing: Int,
     val zoneHysteresis: Int,
     val verticalOvershoot: Int,
-)
+) {
+    companion object {
+        const val DEAD_ZONE_WIDTH_DP = 24
+        const val COL1_WIDTH_DP = 68
+        /** Previous 24 dp edge buffer plus exactly one Level-1 child node width (68 dp). */
+        const val COL1_GAP_DP = DEAD_ZONE_WIDTH_DP + COL1_WIDTH_DP
+
+        fun defaults(dp: (Int) -> Int): EdgeTreeMetrics = EdgeTreeMetrics(
+            pad = dp(10),
+            deadZoneWidth = dp(DEAD_ZONE_WIDTH_DP),
+            col1Gap = dp(COL1_GAP_DP),
+            col1Width = dp(COL1_WIDTH_DP),
+            col1Height = dp(58),
+            col1Spacing = dp(10),
+            col2Gap = dp(18),
+            col2Width = dp(144),
+            col2Height = dp(40),
+            col2Spacing = dp(6),
+            zoneHysteresis = dp(10),
+            verticalOvershoot = dp(28),
+        )
+    }
+}
 
 /** Result of corridor-locked hit-testing during an edge swipe. */
 sealed class EdgeHit {

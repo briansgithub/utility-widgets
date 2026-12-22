@@ -138,4 +138,27 @@ class EdgeTreeModelTest {
         assertTrue(leaves.first().left > mid.right)
         assertTrue(leaves.first().right <= narrow.right)
     }
+
+    @Test fun defaultMetricsShiftColumn1InwardByOneNodeWidthOnPixel9Pro() {
+        val density = 3f // Pixel 9 Pro: 1280x2856 @ 480 dpi
+        val dp: (Int) -> Int = { (it * density).toInt() }
+        val prodMetrics = EdgeTreeMetrics.defaults(dp)
+        val rootY = safe.top + (safe.height * 0.74f).toInt()
+
+        val leftLayout = EdgeTreeLayout(0, rootY, EdgeSide.LEFT, safe, sampleBranches(), prodMetrics)
+        val leftCol1 = leftLayout.branchRect(EdgeBranchId.UI_UX)!!
+        assertEquals(dp(EdgeTreeMetrics.COL1_WIDTH_DP), leftCol1.width)
+        assertEquals(dp(EdgeTreeMetrics.DEAD_ZONE_WIDTH_DP) + leftCol1.width, leftCol1.left - safe.left)
+        val leftLeaves = leftLayout.col2RectsFor(EdgeBranchId.UI_UX)
+        assertTrue(leftLeaves.first().left > leftCol1.right)
+        assertTrue(leftLeaves.first().right <= safe.right)
+
+        val rightLayout = EdgeTreeLayout(safe.right, rootY, EdgeSide.RIGHT, safe, sampleBranches(), prodMetrics)
+        val rightCol1 = rightLayout.branchRect(EdgeBranchId.UI_UX)!!
+        assertEquals(dp(EdgeTreeMetrics.COL1_WIDTH_DP), rightCol1.width)
+        assertEquals(dp(EdgeTreeMetrics.DEAD_ZONE_WIDTH_DP) + rightCol1.width, safe.right - rightCol1.right)
+        val rightLeaves = rightLayout.col2RectsFor(EdgeBranchId.UI_UX)
+        assertTrue(rightLeaves.first().right < rightCol1.left)
+        assertTrue(rightLeaves.first().left >= safe.left)
+    }
 }

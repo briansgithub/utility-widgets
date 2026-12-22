@@ -640,20 +640,7 @@ internal class EdgeTreeOverlay(
         }
     }
 
-    private fun buildMetrics(): EdgeTreeMetrics = EdgeTreeMetrics(
-        pad = dp(10),
-        deadZoneWidth = dp(24),
-        col1Gap = dp(20),
-        col1Width = dp(68),
-        col1Height = dp(58),
-        col1Spacing = dp(10),
-        col2Gap = dp(18),
-        col2Width = dp(144),
-        col2Height = dp(40),
-        col2Spacing = dp(6),
-        zoneHysteresis = dp(10),
-        verticalOvershoot = dp(28),
-    )
+    private fun buildMetrics(): EdgeTreeMetrics = EdgeTreeMetrics.defaults(::dp)
 
     private fun overlayParams(width: Int, height: Int, x: Int, y: Int, touchable: Boolean) =
         WindowManager.LayoutParams(
