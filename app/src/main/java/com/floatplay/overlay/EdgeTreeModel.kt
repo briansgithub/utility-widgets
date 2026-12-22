@@ -83,6 +83,7 @@ data class EdgeTreeMetrics(
         const val COL1_WIDTH_DP = 68
         /** Previous 24 dp edge buffer plus exactly one Level-1 child node width (68 dp). */
         const val COL1_GAP_DP = DEAD_ZONE_WIDTH_DP + COL1_WIDTH_DP
+        const val COL2_HEIGHT_DP = 56
 
         fun defaults(dp: (Int) -> Int): EdgeTreeMetrics = EdgeTreeMetrics(
             pad = dp(10),
@@ -93,8 +94,8 @@ data class EdgeTreeMetrics(
             col1Spacing = dp(10),
             col2Gap = dp(18),
             col2Width = dp(144),
-            col2Height = dp(40),
-            col2Spacing = dp(6),
+            col2Height = dp(COL2_HEIGHT_DP),
+            col2Spacing = dp(8),
             zoneHysteresis = dp(10),
             verticalOvershoot = dp(28),
         )

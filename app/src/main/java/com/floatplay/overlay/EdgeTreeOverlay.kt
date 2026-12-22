@@ -616,7 +616,7 @@ internal class EdgeTreeOverlay(
             }
             val fg = if (Color.luminance(fill) > 0.45f) 0xFF10151C.toInt() else Color.WHITE
             row.background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
+                cornerRadius = dp(14).toFloat()
                 setColor(fill)
                 setStroke(
                     if (selected) dp(2) else stroke,

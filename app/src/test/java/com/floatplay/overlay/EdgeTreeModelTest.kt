@@ -163,8 +163,10 @@ class EdgeTreeModelTest {
         assertEquals(dp(EdgeTreeMetrics.COL1_WIDTH_DP), leftCol1.width)
         assertEquals(dp(EdgeTreeMetrics.DEAD_ZONE_WIDTH_DP) + leftCol1.width, leftCol1.left - safe.left)
         val leftLeaves = leftLayout.col2RectsFor(EdgeBranchId.UI_UX)
+        assertEquals(dp(EdgeTreeMetrics.COL2_HEIGHT_DP), leftLeaves.first().height)
         assertTrue(leftLeaves.first().left > leftCol1.right)
         assertTrue(leftLeaves.first().right <= safe.right)
+        assertTrue(leftLeaves.first().top >= safe.top && leftLeaves.last().bottom <= safe.bottom)
 
         val rightLayout = EdgeTreeLayout(safe.right, rootY, EdgeSide.RIGHT, safe, sampleBranches(), prodMetrics)
         val rightCol1 = rightLayout.branchRect(EdgeBranchId.UI_UX)!!
