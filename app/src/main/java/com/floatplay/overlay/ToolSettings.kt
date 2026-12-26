@@ -112,21 +112,58 @@ object ToolSettings {
     const val DEFAULT_EDGE_OPACITY = 90
     const val DEFAULT_EDGE_COLOR = 0xFF6EDAE5.toInt()
 
-    fun edgeTreeSide(context: Context): EdgeSide =
-        EdgeSide.fromPref(prefs(context).getString(KEY_EDGE_SIDE, EdgeSide.LEFT.prefValue))
+    private fun edgeTreePosition(
+        context: Context,
+        orientation: ScreenOrientation,
+    ): NormalizedPosition {
+        val legacyPrefs = prefs(context)
+        return OverlayWindowHelper.store(context).resolve(
+            toolId = OverlayService.WIDGET_EDGE_TREE,
+            orientation = orientation,
+            default = OverlayDefaults.EDGE_TREE,
+            legacyMigrator = {
+                if (legacyPrefs.contains(KEY_EDGE_SIDE) || legacyPrefs.contains(KEY_EDGE_Y_RATIO)) {
+                    val side = EdgeSide.fromPref(legacyPrefs.getString(KEY_EDGE_SIDE, EdgeSide.LEFT.prefValue))
+                    val yRatio = legacyPrefs.getFloat(KEY_EDGE_Y_RATIO, DEFAULT_EDGE_Y_RATIO).coerceIn(0.08f, 0.92f)
+                    val xFraction = if (side == EdgeSide.LEFT) 0f else 1f
+                    orientation to NormalizedPosition(xFraction, yRatio)
+                } else {
+                    null
+                }
+            },
+        )
+    }
 
-    fun edgeTreeYRatio(context: Context): Float =
-        prefs(context).getFloat(KEY_EDGE_Y_RATIO, DEFAULT_EDGE_Y_RATIO).coerceIn(0.08f, 0.92f)
+    fun edgeTreeSide(
+        context: Context,
+        orientation: ScreenOrientation = OverlayWindowHelper.orientation(context),
+    ): EdgeSide = if (edgeTreePosition(context, orientation).xFraction < 0.5f) EdgeSide.LEFT else EdgeSide.RIGHT
 
-    fun setEdgeTreePosition(context: Context, side: EdgeSide, yRatio: Float) {
-        prefs(context).edit()
-            .putString(KEY_EDGE_SIDE, side.prefValue)
-            .putFloat(KEY_EDGE_Y_RATIO, yRatio.coerceIn(0.08f, 0.92f))
-            .apply()
+    fun edgeTreeYRatio(
+        context: Context,
+        orientation: ScreenOrientation = OverlayWindowHelper.orientation(context),
+    ): Float = edgeTreePosition(context, orientation).yFraction.coerceIn(0.08f, 0.92f)
+
+    fun setEdgeTreePosition(
+        context: Context,
+        side: EdgeSide,
+        yRatio: Float,
+        orientation: ScreenOrientation = OverlayWindowHelper.orientation(context),
+    ) {
+        val xFraction = if (side == EdgeSide.LEFT) 0f else 1f
+        OverlayWindowHelper.store(context).save(
+            OverlayService.WIDGET_EDGE_TREE,
+            orientation,
+            NormalizedPosition(xFraction, yRatio.coerceIn(0.08f, 0.92f)),
+        )
     }
 
     fun resetEdgeTreePosition(context: Context) {
-        setEdgeTreePosition(context, EdgeSide.LEFT, DEFAULT_EDGE_Y_RATIO)
+        OverlayWindowHelper.store(context).clear(OverlayService.WIDGET_EDGE_TREE)
+        prefs(context).edit()
+            .remove(KEY_EDGE_SIDE)
+            .remove(KEY_EDGE_Y_RATIO)
+            .apply()
     }
 
     fun edgeTreeHeight(context: Context): Int =

@@ -18,7 +18,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
-import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
@@ -60,22 +59,16 @@ internal class EdgeTreeOverlay(
     private val accent get() = ToolSettings.edgeTreeColor(context)
     private val accentText get() = if (Color.luminance(accent) > 0.48f) 0xFF10151C.toInt() else Color.WHITE
     private val screen get() = manager.currentWindowMetrics.bounds
-    private val safe: Rect
-        get() = Rect(screen).apply {
-            val insets = manager.currentWindowMetrics.windowInsets
-                .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            left += insets.left
-            right -= insets.right
-            top += insets.top
-            bottom -= insets.bottom
-        }
+    private val safe: Rect get() = OverlayWindowHelper.safeArea(manager).toRect()
+    private val currentOrientation: ScreenOrientation get() = OverlayWindowHelper.orientation(manager)
 
     fun show() {
-        val side = ToolSettings.edgeTreeSide(context)
+        val orientation = currentOrientation
+        val side = ToolSettings.edgeTreeSide(context, orientation)
         val height = dp(ToolSettings.edgeTreeHeight(context))
         val touchWidth = dp(HANDLE_TOUCH_WIDTH_DP)
         val area = safe
-        val yRatio = ToolSettings.edgeTreeYRatio(context)
+        val yRatio = ToolSettings.edgeTreeYRatio(context, orientation)
         val x = if (side == EdgeSide.LEFT) area.left else (area.right - touchWidth).coerceAtLeast(area.left)
         val y = (area.top + (area.height() * yRatio).roundToInt() - height / 2)
             .coerceIn(area.top + dp(8), (area.bottom - height - dp(8)).coerceAtLeast(area.top))
@@ -141,7 +134,12 @@ internal class EdgeTreeOverlay(
         stickyMode = false
         col1Views.clear()
         col2Views.clear()
-        styleHandlePill(ToolSettings.edgeTreeSide(context), active = false)
+        styleHandlePill(ToolSettings.edgeTreeSide(context, currentOrientation), active = false)
+    }
+
+    fun reposition() {
+        dismissTree()
+        if (handleHost != null) show()
     }
 
     fun remove() {
@@ -211,11 +209,11 @@ internal class EdgeTreeOverlay(
             if (openedByDrag) return@Runnable
             moving = true
             host.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            styleHandlePill(ToolSettings.edgeTreeSide(context), active = true, moving = true)
+            styleHandlePill(ToolSettings.edgeTreeSide(context, currentOrientation), active = true, moving = true)
         }
 
         host.setOnTouchListener { view, event ->
-            val currentSide = ToolSettings.edgeTreeSide(context)
+            val currentSide = ToolSettings.edgeTreeSide(context, currentOrientation)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX
@@ -265,7 +263,7 @@ internal class EdgeTreeOverlay(
                             val ratio = if (area.height() > 0) {
                                 ((centerY - area.top).toFloat() / area.height().toFloat()).coerceIn(0.08f, 0.92f)
                             } else ToolSettings.DEFAULT_EDGE_Y_RATIO
-                            ToolSettings.setEdgeTreePosition(context, newSide, ratio)
+                            ToolSettings.setEdgeTreePosition(context, newSide, ratio, currentOrientation)
                             view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                             show()
                         }
@@ -297,7 +295,7 @@ internal class EdgeTreeOverlay(
         stickyMode = sticky
         val host = handleHost ?: return
         val xy = IntArray(2).also(host::getLocationOnScreen)
-        val side = ToolSettings.edgeTreeSide(context)
+        val side = ToolSettings.edgeTreeSide(context, currentOrientation)
         val rootX = if (side == EdgeSide.LEFT) xy[0] + dp(HANDLE_VISIBLE_WIDTH_DP) else xy[0] + host.width - dp(HANDLE_VISIBLE_WIDTH_DP)
         val rootY = xy[1] + host.height / 2
 
@@ -680,14 +678,12 @@ internal class EdgeTreeOverlay(
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            OverlayWindowHelper.configureOverlayParams(this)
             this.x = x
             this.y = y
-            setFitInsetsTypes(0)
         }
 
     private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).roundToInt()

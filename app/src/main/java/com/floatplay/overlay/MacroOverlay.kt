@@ -36,8 +36,10 @@ internal class MacroOverlay(
     private val manager = context.getSystemService(WindowManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private val isSnippets = tool == OverlayService.WIDGET_SNIPPETS
+    private val defaultPosition get() = if (isSnippets) OverlayDefaults.SNIPPETS else OverlayDefaults.MACROS
     private val prefs = context.getSharedPreferences(if (isSnippets) "snippets_overlay" else "macro_overlay", Context.MODE_PRIVATE)
     private var dock: View? = null
+    private var dockParams: WindowManager.LayoutParams? = null
     private var pointer: Button? = null
     private var outline: Outline? = null
     private var dialog: AlertDialog? = null
@@ -48,14 +50,7 @@ internal class MacroOverlay(
     private val accent get() = ToolSettings.color(context, tool)
     private val accentText get() = if (Color.luminance(accent) > 0.48f) 0xFF10151C.toInt() else Color.WHITE
     private val screen get() = manager.currentWindowMetrics.bounds
-    private val safe get() = Rect(screen).apply {
-        val insets = manager.currentWindowMetrics.windowInsets
-            .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
-        left += insets.left
-        right -= insets.right
-        top += insets.top
-        bottom -= insets.bottom
-    }
+    private val safe get() = OverlayWindowHelper.safeArea(manager).toRect()
 
     fun bubble(open: () -> Unit, hideAll: () -> Unit) {
         val size = dp(ToolSettings.size(context, tool))
@@ -71,7 +66,7 @@ internal class MacroOverlay(
             setOnClickListener { open() }
             setOnLongClickListener { hideAll(); true }
         }
-        drag(button, button, params, longClick = true, moved = { saveDock(params) })
+        drag(button, button, params, longClick = true, moved = { saveDock(params, button) })
         excludeEdgeGestures(button)
         showDock(button, params)
     }
@@ -162,7 +157,7 @@ internal class MacroOverlay(
                     settle(active = false, scale = 1f)
                     when {
                         held -> wheel.release(event.rawX, event.rawY)
-                        dragged -> saveDock(params)
+                        dragged -> saveDock(params, view)
                         else -> view.performClick()
                     }
                 }
@@ -245,7 +240,7 @@ internal class MacroOverlay(
             })
         }
         val params = dockParams(width, -2)
-        drag(label, host, params, moved = { saveDock(params) })
+        drag(label, host, params, moved = { saveDock(params, host) })
         showDock(host, params)
     }
 
@@ -454,6 +449,21 @@ internal class MacroOverlay(
         clearMarkers()
         dock?.let(manager::removeView)
         dock = null
+        dockParams = null
+    }
+
+    fun reposition() {
+        wheel.dismiss()
+        val view = dock ?: return
+        val params = dockParams ?: return
+        val width = if (view.width > 0) view.width else params.width
+        val height = if (view.height > 0) view.height else params.height.coerceAtLeast(dp(48))
+        OverlayWindowHelper.place(context, tool, manager, params, width, height, defaultPosition)
+        try {
+            manager.updateViewLayout(view, params)
+        } catch (_: RuntimeException) {
+        }
+        view.post { if (dock === view) onDockChanged() }
     }
 
     private fun button(control: Control) = Button(context).apply {
@@ -486,48 +496,67 @@ internal class MacroOverlay(
     private fun showDock(view: View, params: WindowManager.LayoutParams) {
         dock?.let(manager::removeView)
         dock = view
+        dockParams = params
         manager.addView(view, params)
         view.post {
             if (dock === view) {
-                clamp(params, view)
-                manager.updateViewLayout(view, params)
+                val width = if (view.width > 0) view.width else params.width
+                val height = if (view.height > 0) view.height else params.height.coerceAtLeast(dp(48))
+                OverlayWindowHelper.place(context, tool, manager, params, width, height, defaultPosition)
+                try {
+                    manager.updateViewLayout(view, params)
+                } catch (_: RuntimeException) {
+                }
                 view.post { if (dock === view) onDockChanged() }
             }
         }
     }
 
     private fun dockParams(width: Int, height: Int): WindowManager.LayoutParams {
-        val area = safe
-        val defaultX = if (isSnippets) area.left + dp(12) else area.right - dp(12)
-        val defaultY = area.top + area.height() * (if (isSnippets) 2 else 1) / 3
-        val edge = prefs.getInt("center_x", defaultX)
-        val x = if (edge > area.centerX()) edge - width + dp(24) else edge - dp(24)
-        return params(width, height, x.coerceIn(area.left, (area.right - width).coerceAtLeast(area.left)),
-            prefs.getInt("y", defaultY).coerceIn(area.top, (area.bottom - dp(48)).coerceAtLeast(area.top)), true)
+        val lp = params(width, height, 0, 0, true)
+        val estimatedHeight = if (height > 0) height else dp(140)
+        val hasLegacy = prefs.contains("center_x") || prefs.contains("y")
+        val legacyX = if (hasLegacy) {
+            val edge = prefs.getInt("center_x", 0)
+            val refCenter = OverlayWindowHelper.bounds(manager).centerX
+            if (edge > refCenter) edge - width + dp(24) else edge - dp(24)
+        } else 0
+        val legacyY = prefs.getInt("y", 0)
+        OverlayWindowHelper.place(
+            context,
+            tool,
+            manager,
+            lp,
+            width,
+            estimatedHeight,
+            defaultPosition,
+            hasLegacy = hasLegacy,
+            legacyX = legacyX,
+            legacyY = legacyY,
+        )
+        return lp
     }
 
-    private fun saveDock(params: WindowManager.LayoutParams) {
-        val edge = if (params.x + params.width / 2 > safe.centerX()) params.x + params.width - dp(24)
-            else params.x + dp(24)
-        prefs.edit().putInt("center_x", edge).putInt("y", params.y).apply()
+    private fun saveDock(params: WindowManager.LayoutParams, view: View) {
+        val width = if (view.width > 0) view.width else params.width
+        val height = if (view.height > 0) view.height else params.height.coerceAtLeast(dp(48))
+        OverlayWindowHelper.save(context, tool, manager, params.x, params.y, width, height)
         dock?.post { onDockChanged() }
     }
 
     private fun params(width: Int, height: Int, x: Int, y: Int, touchable: Boolean) =
         WindowManager.LayoutParams(width, height, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE), PixelFormat.TRANSLUCENT).apply {
-            gravity = Gravity.TOP or Gravity.getAbsoluteGravity(Gravity.START, View.LAYOUT_DIRECTION_LTR)
-            setFitInsetsTypes(0)
+            OverlayWindowHelper.configureOverlayParams(this)
             this.x = x
             this.y = y
         }
 
     private fun clamp(params: WindowManager.LayoutParams, view: View) {
-        val area = safe
-        params.x = params.x.coerceIn(area.left, (area.right - view.width).coerceAtLeast(area.left))
-        params.y = params.y.coerceIn(area.top, (area.bottom - view.height).coerceAtLeast(area.top))
+        val width = if (view.width > 0) view.width else params.width
+        val height = if (view.height > 0) view.height else params.height.coerceAtLeast(dp(48))
+        OverlayWindowHelper.clamp(manager, params, width, height)
     }
 
     private fun drag(

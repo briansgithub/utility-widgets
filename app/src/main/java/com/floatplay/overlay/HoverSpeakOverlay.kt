@@ -50,17 +50,7 @@ internal class HoverSpeakOverlay(
 
     private val accent get() = ToolSettings.color(context, OverlayService.WIDGET_SPEAK)
     private val accentText get() = if (Color.luminance(accent) > 0.48f) 0xFF10151C.toInt() else Color.WHITE
-    private val screen get() = manager.currentWindowMetrics.bounds
-    private val safe get() = Rect(screen).apply {
-        val insets = manager.currentWindowMetrics.windowInsets
-            .getInsetsIgnoringVisibility(
-                android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout(),
-            )
-        left += insets.left
-        right -= insets.right
-        top += insets.top
-        bottom -= insets.bottom
-    }
+    private val safe get() = OverlayWindowHelper.safeArea(manager).toRect()
 
     fun show() {
         val sizeDp = ToolSettings.size(context, OverlayService.WIDGET_SPEAK)
@@ -70,7 +60,15 @@ internal class HoverSpeakOverlay(
         if (existing != null && existingParams != null) {
             existingParams.width = size
             existingParams.height = size
-            clamp(existingParams, size)
+            OverlayWindowHelper.place(
+                context,
+                OverlayService.WIDGET_SPEAK,
+                manager,
+                existingParams,
+                size,
+                size,
+                OverlayDefaults.SPEAK,
+            )
             styleBubble(existing, size)
             try {
                 manager.updateViewLayout(existing, existingParams)
@@ -79,15 +77,19 @@ internal class HoverSpeakOverlay(
             return
         }
 
-        val area = safe
-        val defaultX = area.right - size - dp(12)
-        val defaultY = area.top + area.height() / 2 - size / 2
-        val params = overlayParams(
+        val params = overlayParams(size, size, 0, 0, touchable = true)
+        val hasLegacy = prefs.contains(KEY_X) || prefs.contains(KEY_Y)
+        OverlayWindowHelper.place(
+            context,
+            OverlayService.WIDGET_SPEAK,
+            manager,
+            params,
             size,
             size,
-            prefs.getInt(KEY_X, defaultX).coerceIn(area.left, (area.right - size).coerceAtLeast(area.left)),
-            prefs.getInt(KEY_Y, defaultY).coerceIn(area.top, (area.bottom - size).coerceAtLeast(area.top)),
-            touchable = true,
+            OverlayDefaults.SPEAK,
+            hasLegacy = hasLegacy,
+            legacyX = prefs.getInt(KEY_X, 0),
+            legacyY = prefs.getInt(KEY_Y, 0),
         )
 
         val icon = ImageView(context).apply {
@@ -213,6 +215,37 @@ internal class HoverSpeakOverlay(
         progressText = null
     }
 
+    fun reposition() {
+        wheel.dismiss()
+        highlight(null)
+        val existing = bubble
+        val existingParams = bubbleParams
+        if (existing != null && existingParams != null) {
+            OverlayWindowHelper.place(
+                context,
+                OverlayService.WIDGET_SPEAK,
+                manager,
+                existingParams,
+                existingParams.width,
+                existingParams.height,
+                OverlayDefaults.SPEAK,
+            )
+            try {
+                manager.updateViewLayout(existing, existingParams)
+            } catch (_: RuntimeException) {
+            }
+        }
+        val pill = progressPill
+        val lp = pill?.layoutParams as? WindowManager.LayoutParams
+        if (pill != null && lp != null) {
+            lp.y = safe.top + dp(12)
+            try {
+                manager.updateViewLayout(pill, lp)
+            } catch (_: RuntimeException) {
+            }
+        }
+    }
+
     fun clear() {
         wheel.dismiss()
         highlight(null)
@@ -290,7 +323,7 @@ internal class HoverSpeakOverlay(
                         }
                         params.x = startX + dx.roundToInt()
                         params.y = startY + dy.roundToInt()
-                        clamp(params, params.width)
+                        OverlayWindowHelper.clamp(manager, params, params.width, params.height)
                         try {
                             manager.updateViewLayout(target, params)
                         } catch (_: RuntimeException) {
@@ -308,7 +341,15 @@ internal class HoverSpeakOverlay(
                     when {
                         held -> wheel.release(event.rawX, event.rawY)
                         dragged -> {
-                            prefs.edit().putInt(KEY_X, params.x).putInt(KEY_Y, params.y).apply()
+                            OverlayWindowHelper.save(
+                                context,
+                                OverlayService.WIDGET_SPEAK,
+                                manager,
+                                params.x,
+                                params.y,
+                                params.width,
+                                params.height,
+                            )
                             bubbleCenter()?.let { (cx, cy) -> onHover(cx, cy) }
                             onHoverEnd()
                         }
@@ -335,12 +376,6 @@ internal class HoverSpeakOverlay(
         }.start()
     }
 
-    private fun clamp(params: WindowManager.LayoutParams, size: Int) {
-        val area = safe
-        params.x = params.x.coerceIn(area.left, (area.right - size).coerceAtLeast(area.left))
-        params.y = params.y.coerceIn(area.top, (area.bottom - size).coerceAtLeast(area.top))
-    }
-
     private fun overlayParams(width: Int, height: Int, x: Int, y: Int, touchable: Boolean) =
         WindowManager.LayoutParams(
             width,
@@ -348,14 +383,12 @@ internal class HoverSpeakOverlay(
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            OverlayWindowHelper.configureOverlayParams(this)
             this.x = x
             this.y = y
-            setFitInsetsTypes(0)
         }
 
     private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).roundToInt()

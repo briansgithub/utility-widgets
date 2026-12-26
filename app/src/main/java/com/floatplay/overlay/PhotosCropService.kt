@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -12,7 +13,6 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -29,6 +29,7 @@ import kotlin.math.roundToInt
 class PhotosCropService : AccessibilityService(), SharedPreferences.OnSharedPreferenceChangeListener {
     private val handler = Handler(Looper.getMainLooper())
     private var manager: WindowManager? = null
+    private var rotationObserver: DisplayRotationObserver? = null
     private var prefs: SharedPreferences? = null
     private var toolPrefs: SharedPreferences? = null
     private var panel: GridLayout? = null
@@ -40,11 +41,18 @@ class PhotosCropService : AccessibilityService(), SharedPreferences.OnSharedPref
     private val refresh = Runnable { updateVisibility(force = true) }
 
     override fun onServiceConnected() {
-        manager = getSystemService(WindowManager::class.java)
+        val windowManager = getSystemService(WindowManager::class.java)
+        manager = windowManager
+        rotationObserver = DisplayRotationObserver(this, windowManager, ::reposition).also { it.register() }
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         toolPrefs = getSharedPreferences(OverlayService.PREFS, MODE_PRIVATE)
         toolPrefs?.registerOnSharedPreferenceChangeListener(this)
         updateVisibility(force = true)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        rotationObserver?.onConfigurationChanged()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -63,6 +71,8 @@ class PhotosCropService : AccessibilityService(), SharedPreferences.OnSharedPref
     }
 
     override fun onDestroy() {
+        rotationObserver?.unregister()
+        rotationObserver = null
         handler.removeCallbacks(refresh)
         hidePanel()
         toolPrefs?.unregisterOnSharedPreferenceChangeListener(this)
@@ -126,13 +136,21 @@ class PhotosCropService : AccessibilityService(), SharedPreferences.OnSharedPref
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
+        ).also(OverlayWindowHelper::configureOverlayParams)
+        val hasLegacy = stored.contains("x") || stored.contains("y")
+        OverlayWindowHelper.place(
+            this,
+            OverlayService.WIDGET_PHOTOS,
+            windowManager,
+            params,
+            width,
+            height,
+            OverlayDefaults.PHOTOS,
+            hasLegacy = hasLegacy,
+            legacyX = stored.getInt("x", 0),
+            legacyY = stored.getInt("y", 0),
         )
-        params.gravity = Gravity.TOP or Gravity.START
-        val screen = windowManager.currentWindowMetrics.bounds
-        params.x = stored.getInt("x", screen.width() - width - dp(12))
-        params.y = stored.getInt("y", screen.height() / 3)
         position = params
-        clamp()
         val grid = GridLayout(this).apply {
             columnCount = 2
             rowCount = 3
@@ -200,13 +218,21 @@ class PhotosCropService : AccessibilityService(), SharedPreferences.OnSharedPref
                         if (dragging) {
                             params.x = startX + dx.roundToInt()
                             params.y = startY + dy.roundToInt()
-                            clamp()
+                            OverlayWindowHelper.clamp(windowManager, params, params.width, params.height)
                             windowManager.updateViewLayout(host, params)
                         }
                     }
                     MotionEvent.ACTION_UP -> {
                         if (dragging) {
-                            prefs?.edit()?.putInt("x", params.x)?.putInt("y", params.y)?.apply()
+                            OverlayWindowHelper.save(
+                                this@PhotosCropService,
+                                OverlayService.WIDGET_PHOTOS,
+                                windowManager,
+                                params.x,
+                                params.y,
+                                params.width,
+                                params.height,
+                            )
                         } else {
                             view.performClick()
                         }
@@ -433,12 +459,23 @@ class PhotosCropService : AccessibilityService(), SharedPreferences.OnSharedPref
         }
     }
 
-    private fun clamp() {
+    private fun reposition() {
+        val host = panel ?: return
         val params = position ?: return
         val windowManager = manager ?: return
-        val bounds = windowManager.currentWindowMetrics.bounds
-        params.x = params.x.coerceIn(dp(8), (bounds.width() - params.width - dp(8)).coerceAtLeast(dp(8)))
-        params.y = params.y.coerceIn(dp(32), (bounds.height() - params.height - dp(56)).coerceAtLeast(dp(32)))
+        OverlayWindowHelper.place(
+            this,
+            OverlayService.WIDGET_PHOTOS,
+            windowManager,
+            params,
+            params.width,
+            params.height,
+            OverlayDefaults.PHOTOS,
+        )
+        try {
+            windowManager.updateViewLayout(host, params)
+        } catch (_: RuntimeException) {
+        }
     }
 
     private fun hidePanel() {

@@ -31,6 +31,7 @@ import java.util.List;
 public class TabAccessibilityService extends AccessibilityService implements SharedPreferences.OnSharedPreferenceChangeListener {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager manager;
+    private DisplayRotationObserver rotationObserver;
     private WindowManager.LayoutParams position;
     private Button bubble;
     private LinearLayout widget;
@@ -46,6 +47,8 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
 
     @Override protected void onServiceConnected() {
         manager = getSystemService(WindowManager.class);
+        rotationObserver = new DisplayRotationObserver(this, manager, this::reposition);
+        rotationObserver.register();
         prefs = getSharedPreferences("browser_tabs", MODE_PRIVATE);
         prefs.registerOnSharedPreferenceChangeListener(this);
         toolPrefs = getSharedPreferences(OverlayService.PREFS, MODE_PRIVATE);
@@ -89,12 +92,13 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
         position = new WindowManager.LayoutParams(size * 2, size + stripHeight + gap, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
-        position.gravity = Gravity.TOP | Gravity.LEFT;
-        position.x = prefs.getInt("x", screen().width() - position.width - dp(16));
-        position.y = prefs.getInt("y", screen().height() * 2 / 3);
-        if (prefs.contains("x") && prefs.getInt("layout", 1) < 2) position.x -= dp(28);
-        clamp();
-        prefs.edit().putInt("layout", 2).putInt("x", position.x).putInt("y", position.y).apply();
+        OverlayWindowHelper.configureOverlayParams(position);
+        boolean hasLegacy = prefs.contains("x") || prefs.contains("y");
+        int legacyX = prefs.getInt("x", 0);
+        int legacyY = prefs.getInt("y", 0);
+        if (hasLegacy && prefs.getInt("layout", 1) < 2) legacyX -= dp(28);
+        OverlayWindowHelper.place(this, OverlayService.WIDGET_TABS, manager, position,
+                position.width, position.height, OverlayDefaults.TABS, hasLegacy, legacyX, legacyY);
         widget = new LinearLayout(this);
         widget.setOrientation(LinearLayout.VERTICAL);
         widget.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -140,7 +144,8 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
                         gestures.move(event.getRawX(), event.getRawY());
                         if (gestures.isDragging()) {
                             position.x = startX + Math.round(dx); position.y = startY + Math.round(dy);
-                            clamp(); manager.updateViewLayout(widget, position);
+                            OverlayWindowHelper.clamp(manager, position, position.width, position.height);
+                            manager.updateViewLayout(widget, position);
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
@@ -149,8 +154,10 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
                             case DRAGGED:
                                 position.x = startX + Math.round(event.getRawX() - downX);
                                 position.y = startY + Math.round(event.getRawY() - downY);
-                                clamp(); manager.updateViewLayout(widget, position);
-                                prefs.edit().putInt("x", position.x).putInt("y", position.y).apply(); break;
+                                OverlayWindowHelper.clamp(manager, position, position.width, position.height);
+                                manager.updateViewLayout(widget, position);
+                                OverlayWindowHelper.save(TabAccessibilityService.this, OverlayService.WIDGET_TABS,
+                                        manager, position.x, position.y, position.width, position.height); break;
                             case CLOSE: view.performClick(); break;
                             case LEFT: switchTab(TabControls.previousTab(TabAccessibilityService.this, true)); break;
                             case RIGHT: switchTab(TabControls.previousTab(TabAccessibilityService.this, false)); break;
@@ -167,10 +174,14 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
         });
     }
     private Rect screen() { return manager.getCurrentWindowMetrics().getBounds(); }
-    private void clamp() {
-        Rect bounds = screen();
-        position.x = Math.max(dp(8), Math.min(position.x, bounds.width() - position.width - dp(8)));
-        position.y = Math.max(dp(32), Math.min(position.y, bounds.height() - position.height - dp(56)));
+    private void reposition() {
+        if (widget == null || position == null) return;
+        OverlayWindowHelper.place(this, OverlayService.WIDGET_TABS, manager, position,
+                position.width, position.height, OverlayDefaults.TABS);
+        try {
+            manager.updateViewLayout(widget, position);
+        } catch (RuntimeException ignored) {
+        }
     }
     private void hideBubble() {
         if (gestures != null) gestures.cancel();
@@ -341,10 +352,11 @@ public class TabAccessibilityService extends AccessibilityService implements Sha
     }
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
-        if (widget != null) { clamp(); manager.updateViewLayout(widget, position); }
+        if (rotationObserver != null) rotationObserver.onConfigurationChanged();
     }
     @Override public void onInterrupt() { cancel(); hideBubble(); }
     @Override public void onDestroy() {
+        if (rotationObserver != null) rotationObserver.unregister();
         cancel(); hideBubble();
         if (prefs != null) prefs.unregisterOnSharedPreferenceChangeListener(this);
         if (toolPrefs != null) toolPrefs.unregisterOnSharedPreferenceChangeListener(this);

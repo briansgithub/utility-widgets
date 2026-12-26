@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -27,6 +28,7 @@ import com.floatplay.overlay.MacroOverlay.Control
 
 class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSharedPreferenceChangeListener {
     private val handler = Handler(Looper.getMainLooper())
+    private lateinit var rotationObserver: DisplayRotationObserver
     private lateinit var overlay: MacroOverlay
     private lateinit var snippetOverlay: MacroOverlay
     private lateinit var speakOverlay: HoverSpeakOverlay
@@ -63,6 +65,9 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
 
     override fun onServiceConnected() {
         if (::overlay.isInitialized) return
+        val windowManager = getSystemService(WindowManager::class.java)
+        rotationObserver = DisplayRotationObserver(this, windowManager, ::onDisplayMetricsChanged)
+        rotationObserver.register()
         overlay = MacroOverlay(this, OverlayService.WIDGET_MACROS)
         snippetOverlay = MacroOverlay(this, OverlayService.WIDGET_SNIPPETS) {
             if (marking != null) refreshTargets()
@@ -146,19 +151,21 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (::rotationObserver.isInitialized) rotationObserver.onConfigurationChanged()
+    }
+
+    private fun onDisplayMetricsChanged() {
         if (macrosActive) {
             cancelOperations(keepRecording = true)
             overlay.clear()
             render()
         }
         if (snippetsActive) {
-            snippetOverlay.clear()
-            renderSnippets()
+            snippetOverlay.reposition()
         }
         if (speakActive) {
             speakController.cancel()
-            speakOverlay.clear()
-            speakOverlay.show()
+            speakOverlay.reposition()
         }
     }
 
@@ -169,6 +176,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     // Android invalidates the overlay window token at unbind, before onDestroy;
     // stop pending playback callbacks here so none can add a window afterwards.
     override fun onUnbind(intent: Intent?): Boolean {
+        if (::rotationObserver.isInitialized) rotationObserver.unregister()
         if (::overlay.isInitialized) {
             ToolSettings.prefs(this).unregisterOnSharedPreferenceChangeListener(this)
             deactivate()
@@ -177,6 +185,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     }
 
     override fun onDestroy() {
+        if (::rotationObserver.isInitialized) rotationObserver.unregister()
         if (::overlay.isInitialized) {
             ToolSettings.prefs(this).unregisterOnSharedPreferenceChangeListener(this)
             deactivate()

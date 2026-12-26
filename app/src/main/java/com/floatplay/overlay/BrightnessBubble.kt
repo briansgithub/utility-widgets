@@ -7,7 +7,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
-import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Toast
 import kotlin.math.roundToInt
@@ -46,10 +45,19 @@ class BrightnessBubble(
         if (current != null && existing != null) {
             existing.width = size
             existing.height = size
-            val bounds = windows.currentWindowMetrics.bounds
-            existing.x = existing.x.coerceIn(0, (bounds.width() - size).coerceAtLeast(0))
-            existing.y = existing.y.coerceIn(0, (bounds.height() - size).coerceAtLeast(0))
-            windows.updateViewLayout(current, existing)
+            OverlayWindowHelper.place(
+                context,
+                OverlayService.WIDGET_BRIGHTNESS,
+                windows,
+                existing,
+                size,
+                size,
+                OverlayDefaults.BRIGHTNESS,
+            )
+            try {
+                windows.updateViewLayout(current, existing)
+            } catch (_: RuntimeException) {
+            }
             return
         }
         val params = WindowManager.LayoutParams(
@@ -58,13 +66,21 @@ class BrightnessBubble(
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            val bounds = windows.currentWindowMetrics.bounds
-            x = prefs.getInt("brightness_bubble_x", bounds.width() - size - dp(16))
-                .coerceIn(0, (bounds.width() - size).coerceAtLeast(0))
-            y = prefs.getInt("brightness_bubble_y", bounds.height() / 2 + dp(108))
-                .coerceIn(0, (bounds.height() - size).coerceAtLeast(0))
+        ).also { lp ->
+            OverlayWindowHelper.configureOverlayParams(lp)
+            val hasLegacy = prefs.contains("brightness_bubble_x") || prefs.contains("brightness_bubble_y")
+            OverlayWindowHelper.place(
+                context,
+                OverlayService.WIDGET_BRIGHTNESS,
+                windows,
+                lp,
+                size,
+                size,
+                OverlayDefaults.BRIGHTNESS,
+                hasLegacy = hasLegacy,
+                legacyX = prefs.getInt("brightness_bubble_x", 0),
+                legacyY = prefs.getInt("brightness_bubble_y", 0),
+            )
         }
         val dial = BrightnessDialView(context).apply {
             setOnClickListener { toggleAutomatic() }
@@ -74,14 +90,21 @@ class BrightnessBubble(
             onAdjustEnd = { endAdjustment() }
             onHide = this@BrightnessBubble.onHide
             onMove = { dx, dy ->
-                val bounds = windows.currentWindowMetrics.bounds
-                params.x = (params.x + dx.roundToInt()).coerceIn(0, (bounds.width() - params.width).coerceAtLeast(0))
-                params.y = (params.y + dy.roundToInt()).coerceIn(0, (bounds.height() - params.height).coerceAtLeast(0))
+                params.x += dx.roundToInt()
+                params.y += dy.roundToInt()
+                OverlayWindowHelper.clamp(windows, params, params.width, params.height)
                 windows.updateViewLayout(this, params)
             }
             onMoveFinished = {
-                prefs.edit().putInt("brightness_bubble_x", params.x)
-                    .putInt("brightness_bubble_y", params.y).apply()
+                OverlayWindowHelper.save(
+                    context,
+                    OverlayService.WIDGET_BRIGHTNESS,
+                    windows,
+                    params.x,
+                    params.y,
+                    params.width,
+                    params.height,
+                )
             }
         }
         try {
@@ -202,6 +225,24 @@ class BrightnessBubble(
     private fun currentPosition(): Float {
         val setting = currentSetting()
         return curve.position(setting.level, setting.factor)
+    }
+
+    fun reposition() {
+        val current = view ?: return
+        val existing = layout ?: return
+        OverlayWindowHelper.place(
+            context,
+            OverlayService.WIDGET_BRIGHTNESS,
+            windows,
+            existing,
+            existing.width,
+            existing.height,
+            OverlayDefaults.BRIGHTNESS,
+        )
+        try {
+            windows.updateViewLayout(current, existing)
+        } catch (_: RuntimeException) {
+        }
     }
 
     fun remove() {

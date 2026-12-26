@@ -10,6 +10,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.PixelFormat
@@ -41,6 +42,7 @@ import kotlin.math.roundToInt
 class OverlayService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var windowManager: WindowManager
+    private lateinit var rotationObserver: DisplayRotationObserver
     private lateinit var params: WindowManager.LayoutParams
     private var bubble: View? = null
     private var iconView: ImageView? = null
@@ -104,11 +106,50 @@ class OverlayService : Service() {
         super.onCreate()
         isRunning = true
         windowManager = getSystemService(WindowManager::class.java)
+        rotationObserver = DisplayRotationObserver(this, windowManager, ::onDisplayMetricsChanged)
+        rotationObserver.register()
         startInForeground()
         try {
             NotificationListenerService.requestRebind(MediaToggle.listenerComponent(this))
         } catch (error: RuntimeException) {
             Log.w(TAG, "Notification listener rebind failed", error)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::rotationObserver.isInitialized) rotationObserver.onConfigurationChanged()
+    }
+
+    private fun onDisplayMetricsChanged() {
+        masterWheel.dismiss()
+        edgeTreeOverlay?.reposition()
+        bubble?.let { view ->
+            placeToolView(view, params, WIDGET_PLAY, OverlayDefaults.PLAY)
+        }
+        rotateBubble?.let { view ->
+            rotateParams?.let { lp ->
+                placeToolView(view, lp, WIDGET_ROTATE, OverlayDefaults.ROTATE)
+            }
+        }
+        masterBubble?.let { view ->
+            masterParams?.let { lp ->
+                placeToolView(view, lp, WIDGET_MASTER, OverlayDefaults.MASTER)
+            }
+        }
+        brightnessBubble?.reposition()
+    }
+
+    private fun placeToolView(
+        view: View,
+        layout: WindowManager.LayoutParams,
+        tool: String,
+        defaultPos: NormalizedPosition,
+    ) {
+        OverlayWindowHelper.place(this, tool, windowManager, layout, layout.width, layout.height, defaultPos)
+        try {
+            windowManager.updateViewLayout(view, layout)
+        } catch (_: RuntimeException) {
         }
     }
 
@@ -172,6 +213,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        if (::rotationObserver.isInitialized) rotationObserver.unregister()
         mainHandler.removeCallbacksAndMessages(null)
         sessionsListener?.let { listener ->
             try {
@@ -238,9 +280,7 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-        }
+        ).also(OverlayWindowHelper::configureOverlayParams)
         placeBubble(size)
 
         val view = LayoutInflater.from(this).inflate(R.layout.overlay_bubble, null)
@@ -270,13 +310,22 @@ class OverlayService : Service() {
             size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            val bounds = windowManager.currentWindowMetrics.bounds
-            x = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_ROTATE_X, bounds.width() - size - dp(16))
-                .coerceIn(0, (bounds.width() - size).coerceAtLeast(0))
-            y = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_ROTATE_Y, bounds.height() / 2 + dp(40))
-                .coerceIn(0, (bounds.height() - size).coerceAtLeast(0))
+        ).also { lp ->
+            OverlayWindowHelper.configureOverlayParams(lp)
+            val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+            val hasLegacy = prefs.contains(KEY_ROTATE_X) || prefs.contains(KEY_ROTATE_Y)
+            OverlayWindowHelper.place(
+                this,
+                WIDGET_ROTATE,
+                windowManager,
+                lp,
+                size,
+                size,
+                OverlayDefaults.ROTATE,
+                hasLegacy = hasLegacy,
+                legacyX = prefs.getInt(KEY_ROTATE_X, 0),
+                legacyY = prefs.getInt(KEY_ROTATE_Y, 0),
+            )
         }
         val view = LayoutInflater.from(this).inflate(R.layout.overlay_bubble, null)
         val icon = view.findViewById<ImageView>(R.id.icon)
@@ -319,12 +368,22 @@ class OverlayService : Service() {
             size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            val bounds = windowManager.currentWindowMetrics.bounds
+        ).also { lp ->
+            OverlayWindowHelper.configureOverlayParams(lp)
             val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-            x = prefs.getInt(KEY_MASTER_X, bounds.width() - size - dp(16))
-            y = prefs.getInt(KEY_MASTER_Y, bounds.height() / 3)
+            val hasLegacy = prefs.contains(KEY_MASTER_X) || prefs.contains(KEY_MASTER_Y)
+            OverlayWindowHelper.place(
+                this,
+                WIDGET_MASTER,
+                windowManager,
+                lp,
+                size,
+                size,
+                OverlayDefaults.MASTER,
+                hasLegacy = hasLegacy,
+                legacyX = prefs.getInt(KEY_MASTER_X, 0),
+                legacyY = prefs.getInt(KEY_MASTER_Y, 0),
+            )
         }
         val view = LayoutInflater.from(this).inflate(R.layout.overlay_bubble, null)
         view.findViewById<ImageView>(R.id.icon).setImageResource(R.drawable.ic_tools)
@@ -344,7 +403,7 @@ class OverlayService : Service() {
         }
     }
 
-    /** Tap: wheel stays open for a tap. Hold 200 ms: wheel opens under the finger, release on a tool. */
+    /** Tap: hides this bubble and every tool. Hold 200 ms: wheel opens under the finger, release on a tool. */
     private fun masterTouch(layout: WindowManager.LayoutParams): View.OnTouchListener {
         var downX = 0f
         var downY = 0f
@@ -380,9 +439,7 @@ class OverlayService : Service() {
                         view.removeCallbacks(hold)
                         layout.x = startX + dx.roundToInt()
                         layout.y = startY + dy.roundToInt()
-                        val bounds = windowManager.currentWindowMetrics.bounds
-                        layout.x = layout.x.coerceIn(0, (bounds.width() - layout.width).coerceAtLeast(0))
-                        layout.y = layout.y.coerceIn(0, (bounds.height() - layout.height).coerceAtLeast(0))
+                        OverlayWindowHelper.clamp(windowManager, layout, layout.width, layout.height)
                         windowManager.updateViewLayout(view, layout)
                     }
                 }
@@ -390,11 +447,21 @@ class OverlayService : Service() {
                     view.removeCallbacks(hold)
                     when {
                         held -> masterWheel.release(event.rawX, event.rawY)
-                        moved -> getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                            .putInt(KEY_MASTER_X, layout.x).putInt(KEY_MASTER_Y, layout.y).apply()
+                        moved -> OverlayWindowHelper.save(
+                            this,
+                            WIDGET_MASTER,
+                            windowManager,
+                            layout.x,
+                            layout.y,
+                            layout.width,
+                            layout.height,
+                        )
                         else -> {
-                            pulse(view)
-                            openMasterWheel(view, sticky = true)
+                            // Tap hides the wheel bubble and every tool; hold opens the wheel.
+                            Toast.makeText(this, R.string.bubble_hidden, Toast.LENGTH_SHORT).show()
+                            masterWheel.dismiss()
+                            clearEnabled(this)
+                            syncTools()
                         }
                     }
                 }
@@ -581,9 +648,16 @@ class OverlayService : Service() {
         val color = ToolSettings.color(this, tool)
         layout.width = size
         layout.height = size
-        val bounds = windowManager.currentWindowMetrics.bounds
-        layout.x = layout.x.coerceIn(0, (bounds.width() - size).coerceAtLeast(0))
-        layout.y = layout.y.coerceIn(0, (bounds.height() - size).coerceAtLeast(0))
+        val defaultPos = when (tool) {
+            WIDGET_ROTATE -> OverlayDefaults.ROTATE
+            WIDGET_MASTER -> OverlayDefaults.MASTER
+            else -> OverlayDefaults.PLAY
+        }
+        if (attached) {
+            OverlayWindowHelper.place(this, tool, windowManager, layout, size, size, defaultPos)
+        } else {
+            OverlayWindowHelper.clamp(windowManager, layout, size, size)
+        }
         view.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(color)
@@ -620,14 +694,22 @@ class OverlayService : Service() {
                 if (dragging) {
                     params.x = startX + dx
                     params.y = startY + dy
+                    OverlayWindowHelper.clamp(windowManager, params, params.width, params.height)
                     windowManager.updateViewLayout(view, params)
                 }
             }
             MotionEvent.ACTION_UP -> {
                 mainHandler.removeCallbacks(longPressRunnable)
                 if (dragging) {
-                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                        .putInt(KEY_ROTATE_X, params.x).putInt(KEY_ROTATE_Y, params.y).apply()
+                    OverlayWindowHelper.save(
+                        this,
+                        WIDGET_ROTATE,
+                        windowManager,
+                        params.x,
+                        params.y,
+                        params.width,
+                        params.height,
+                    )
                 } else if (!suppressClick) {
                     pulse(view)
                     if (!Settings.System.canWrite(this)) {
@@ -653,17 +735,20 @@ class OverlayService : Service() {
     }
 
     private fun placeBubble(size: Int) {
-        val bounds = windowManager.currentWindowMetrics.bounds
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        if (!prefs.contains(KEY_X)) {
-            params.x = bounds.width() - size - dp(16)
-            params.y = bounds.height() / 2 - size / 2
-        } else {
-            params.x = prefs.getInt(KEY_X, 0)
-            params.y = prefs.getInt(KEY_Y, 0)
-        }
-        params.x = params.x.coerceIn(0, (bounds.width() - size).coerceAtLeast(0))
-        params.y = params.y.coerceIn(0, (bounds.height() - size).coerceAtLeast(0))
+        val hasLegacy = prefs.contains(KEY_X) || prefs.contains(KEY_Y)
+        OverlayWindowHelper.place(
+            this,
+            WIDGET_PLAY,
+            windowManager,
+            params,
+            size,
+            size,
+            OverlayDefaults.PLAY,
+            hasLegacy = hasLegacy,
+            legacyX = prefs.getInt(KEY_X, 0),
+            legacyY = prefs.getInt(KEY_Y, 0),
+        )
     }
 
     private fun onBubbleTouch(view: View, event: MotionEvent): Boolean {
@@ -688,6 +773,7 @@ class OverlayService : Service() {
                 if (dragging) {
                     params.x = startX + dx
                     params.y = startY + dy
+                    OverlayWindowHelper.clamp(windowManager, params, params.width, params.height)
                     windowManager.updateViewLayout(view, params)
                 }
             }
@@ -762,10 +848,15 @@ class OverlayService : Service() {
     }
 
     private fun savePosition() {
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-            .putInt(KEY_X, params.x)
-            .putInt(KEY_Y, params.y)
-            .apply()
+        OverlayWindowHelper.save(
+            this,
+            WIDGET_PLAY,
+            windowManager,
+            params.x,
+            params.y,
+            params.width,
+            params.height,
+        )
     }
 
     private fun removeBubble() {
