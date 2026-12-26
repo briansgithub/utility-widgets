@@ -42,7 +42,8 @@ internal class EdgeTreeOverlay(
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var handleHost: FrameLayout? = null
-    private var handlePill: View? = null
+    private var handlePill: FrameLayout? = null
+    private var handleGrip: View? = null
     private var handleParams: WindowManager.LayoutParams? = null
 
     private var treeLayer: TreeLayer? = null
@@ -94,7 +95,16 @@ internal class EdgeTreeOverlay(
             return
         }
 
-        val pill = View(context)
+        val grip = View(context)
+        val pill = FrameLayout(context).apply {
+            addView(
+                grip,
+                FrameLayout.LayoutParams(dp(HANDLE_GRIP_WIDTH_DP), -1, Gravity.CENTER).apply {
+                    topMargin = dp(HANDLE_GRIP_VERTICAL_MARGIN_DP)
+                    bottomMargin = dp(HANDLE_GRIP_VERTICAL_MARGIN_DP)
+                },
+            )
+        }
         val host = FrameLayout(context).apply {
             contentDescription = context.getString(R.string.edge_tree_handle_description)
             addView(pill, FrameLayout.LayoutParams(dp(HANDLE_VISIBLE_WIDTH_DP), -1, pillGravity(side)))
@@ -102,6 +112,7 @@ internal class EdgeTreeOverlay(
         val params = overlayParams(touchWidth, height, x, y, touchable = true)
         handleHost = host
         handlePill = pill
+        handleGrip = grip
         handleParams = params
         styleHandlePill(side, active = false)
         attachHandleTouch(host, params)
@@ -114,6 +125,7 @@ internal class EdgeTreeOverlay(
         } catch (_: RuntimeException) {
             handleHost = null
             handlePill = null
+            handleGrip = null
             handleParams = null
         }
     }
@@ -138,6 +150,7 @@ internal class EdgeTreeOverlay(
         handleHost?.let { try { manager.removeView(it) } catch (_: RuntimeException) { } }
         handleHost = null
         handlePill = null
+        handleGrip = null
         handleParams = null
     }
 
@@ -154,19 +167,31 @@ internal class EdgeTreeOverlay(
         lp.gravity = pillGravity(side)
         pill.layoutParams = lp
 
-        val r = dp(6).toFloat()
+        val r = dp(HANDLE_CORNER_RADIUS_DP).toFloat()
         val radii = if (side == EdgeSide.LEFT) {
             floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
         } else {
             floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
         }
         val color = accent
+        val isLightAccent = Color.luminance(color) > 0.45f
+        val strokeColor = when {
+            isLightAccent -> if (active || moving) 0xFF0B1117.toInt() else 0xE60B1117.toInt()
+            else -> if (active || moving) Color.WHITE else 0xF2FFFFFF.toInt()
+        }
+        val strokeWidth = dp(if (moving) 3 else 2).coerceAtLeast(2)
         pill.background = GradientDrawable().apply {
             cornerRadii = radii
-            setColor(if (active || moving) color else Color.argb(140, Color.red(color), Color.green(color), Color.blue(color)))
-            setStroke(
-                dp(1).coerceAtLeast(1),
-                if (moving) Color.WHITE else if (active) 0xCCFFFFFF.toInt() else 0x55FFFFFF,
+            setColor(color)
+            setStroke(strokeWidth, strokeColor)
+        }
+        handleGrip?.background = GradientDrawable().apply {
+            cornerRadius = dp(HANDLE_GRIP_WIDTH_DP).toFloat()
+            setColor(
+                when {
+                    isLightAccent -> if (active || moving) 0xFF10151C.toInt() else 0xD910151C.toInt()
+                    else -> if (active || moving) Color.WHITE else 0xEBFFFFFF.toInt()
+                },
             )
         }
         pill.alpha = if (active || moving) 1f else IDLE_ALPHA
@@ -729,10 +754,13 @@ internal class EdgeTreeOverlay(
     }
 
     companion object {
-        private const val HANDLE_TOUCH_WIDTH_DP = 22
-        private const val HANDLE_VISIBLE_WIDTH_DP = 6
-        private const val HANDLE_MOVING_WIDTH_DP = 10
-        private const val IDLE_ALPHA = 0.55f
+        internal const val HANDLE_TOUCH_WIDTH_DP = 36
+        internal const val HANDLE_VISIBLE_WIDTH_DP = 12
+        internal const val HANDLE_MOVING_WIDTH_DP = 16
+        internal const val HANDLE_CORNER_RADIUS_DP = 8
+        internal const val HANDLE_GRIP_WIDTH_DP = 2
+        internal const val HANDLE_GRIP_VERTICAL_MARGIN_DP = 16
+        internal const val IDLE_ALPHA = 0.90f
         private const val MOVE_HOLD_MS = 350L
     }
 }

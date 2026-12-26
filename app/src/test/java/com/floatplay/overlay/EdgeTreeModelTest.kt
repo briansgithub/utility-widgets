@@ -196,4 +196,12 @@ class EdgeTreeModelTest {
             layout.hitTest(journal.right + metrics.col2Gap + 40, journal.centerY, EdgeBranchId.JOURNAL, false),
         )
     }
+
+    @Test fun edgeHandleConstantsAreWideAndHighOpacity() {
+        assertTrue(EdgeTreeOverlay.HANDLE_TOUCH_WIDTH_DP >= 32)
+        assertTrue(EdgeTreeOverlay.HANDLE_VISIBLE_WIDTH_DP >= 12)
+        assertTrue(EdgeTreeOverlay.HANDLE_MOVING_WIDTH_DP > EdgeTreeOverlay.HANDLE_VISIBLE_WIDTH_DP)
+        assertTrue(EdgeTreeOverlay.HANDLE_TOUCH_WIDTH_DP > EdgeTreeOverlay.HANDLE_VISIBLE_WIDTH_DP)
+        assertTrue(EdgeTreeOverlay.IDLE_ALPHA >= 0.85f)
+    }
 }
