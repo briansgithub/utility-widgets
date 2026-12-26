@@ -199,6 +199,8 @@
     <string name="edge_tree_handle_description">Float Tools edge tree handle. Slide inward to open tools, tap for sticky mode, or hold to move.</string>
     <string name="edge_tree_height">Handle height: %1$d dp</string>
     <string name="edge_tree_height_description">Edge handle height, %1$d to %2$d dp</string>
+    <string name="edge_tree_opacity">Handle opacity: %1$d%%</string>
+    <string name="edge_tree_opacity_description">Edge handle opacity, %1$d to %2$d percent</string>
     <string name="edge_tree_reset_position">Reset handle to lower-left</string>
     <string name="edge_tree_position_reset">Edge handle reset to lower-left</string>
     <string name="edge_branch_journal">Journal</string>

@@ -102,10 +102,14 @@ object ToolSettings {
     const val KEY_EDGE_SIDE = "edge_tree_side"
     const val KEY_EDGE_Y_RATIO = "edge_tree_y_ratio"
     const val KEY_EDGE_HEIGHT = "edge_tree_height"
+    const val KEY_EDGE_OPACITY = "edge_tree_opacity"
     const val DEFAULT_EDGE_Y_RATIO = 0.74f
     const val MIN_EDGE_HEIGHT = 56
     const val MAX_EDGE_HEIGHT = 112
     const val DEFAULT_EDGE_HEIGHT = 76
+    const val MIN_EDGE_OPACITY = 10
+    const val MAX_EDGE_OPACITY = 100
+    const val DEFAULT_EDGE_OPACITY = 90
     const val DEFAULT_EDGE_COLOR = 0xFF6EDAE5.toInt()
 
     fun edgeTreeSide(context: Context): EdgeSide =
@@ -131,6 +135,15 @@ object ToolSettings {
     fun setEdgeTreeHeight(context: Context, heightDp: Int) {
         prefs(context).edit()
             .putInt(KEY_EDGE_HEIGHT, heightDp.coerceIn(MIN_EDGE_HEIGHT, MAX_EDGE_HEIGHT))
+            .apply()
+    }
+
+    fun edgeTreeOpacity(context: Context): Int =
+        prefs(context).getInt(KEY_EDGE_OPACITY, DEFAULT_EDGE_OPACITY).coerceIn(MIN_EDGE_OPACITY, MAX_EDGE_OPACITY)
+
+    fun setEdgeTreeOpacity(context: Context, opacityPercent: Int) {
+        prefs(context).edit()
+            .putInt(KEY_EDGE_OPACITY, opacityPercent.coerceIn(MIN_EDGE_OPACITY, MAX_EDGE_OPACITY))
             .apply()
     }
 

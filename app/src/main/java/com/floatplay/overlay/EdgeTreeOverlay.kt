@@ -194,7 +194,8 @@ internal class EdgeTreeOverlay(
                 },
             )
         }
-        pill.alpha = if (active || moving) 1f else IDLE_ALPHA
+        val idleAlpha = ToolSettings.edgeTreeOpacity(context) / 100f
+        pill.alpha = if (active || moving) 1f else idleAlpha
     }
 
     private fun attachHandleTouch(host: FrameLayout, params: WindowManager.LayoutParams) {
@@ -760,7 +761,7 @@ internal class EdgeTreeOverlay(
         internal const val HANDLE_CORNER_RADIUS_DP = 8
         internal const val HANDLE_GRIP_WIDTH_DP = 2
         internal const val HANDLE_GRIP_VERTICAL_MARGIN_DP = 16
-        internal const val IDLE_ALPHA = 0.90f
+        internal const val IDLE_ALPHA = ToolSettings.DEFAULT_EDGE_OPACITY / 100f
         private const val MOVE_HOLD_MS = 350L
     }
 }

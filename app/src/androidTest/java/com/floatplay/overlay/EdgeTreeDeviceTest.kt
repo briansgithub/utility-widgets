@@ -15,6 +15,7 @@ class EdgeTreeDeviceTest {
         val origSide = ToolSettings.edgeTreeSide(context)
         val origY = ToolSettings.edgeTreeYRatio(context)
         val origHeight = ToolSettings.edgeTreeHeight(context)
+        val origOpacity = ToolSettings.edgeTreeOpacity(context)
         val origMasterShown = prefs.getBoolean(OverlayService.KEY_MASTER_SHOWN, true)
         val origPlay = prefs.getBoolean(OverlayService.KEY_PLAY_ENABLED, false)
         try {
@@ -33,9 +34,11 @@ class EdgeTreeDeviceTest {
 
             ToolSettings.setEdgeTreePosition(context, EdgeSide.RIGHT, 0.35f)
             ToolSettings.setEdgeTreeHeight(context, 92)
+            ToolSettings.setEdgeTreeOpacity(context, 65)
             assertEquals(EdgeSide.RIGHT, ToolSettings.edgeTreeSide(context))
             assertEquals(0.35f, ToolSettings.edgeTreeYRatio(context), 0.001f)
             assertEquals(92, ToolSettings.edgeTreeHeight(context))
+            assertEquals(65, ToolSettings.edgeTreeOpacity(context))
 
             ToolSettings.resetEdgeTreePosition(context)
             assertEquals(EdgeSide.LEFT, ToolSettings.edgeTreeSide(context))
@@ -48,6 +51,7 @@ class EdgeTreeDeviceTest {
                 .apply()
             ToolSettings.setEdgeTreePosition(context, origSide, origY)
             ToolSettings.setEdgeTreeHeight(context, origHeight)
+            ToolSettings.setEdgeTreeOpacity(context, origOpacity)
         }
     }
 }

@@ -202,6 +202,9 @@ class EdgeTreeModelTest {
         assertTrue(EdgeTreeOverlay.HANDLE_VISIBLE_WIDTH_DP >= 12)
         assertTrue(EdgeTreeOverlay.HANDLE_MOVING_WIDTH_DP > EdgeTreeOverlay.HANDLE_VISIBLE_WIDTH_DP)
         assertTrue(EdgeTreeOverlay.HANDLE_TOUCH_WIDTH_DP > EdgeTreeOverlay.HANDLE_VISIBLE_WIDTH_DP)
-        assertTrue(EdgeTreeOverlay.IDLE_ALPHA >= 0.85f)
+        assertEquals(90, ToolSettings.DEFAULT_EDGE_OPACITY)
+        assertTrue(ToolSettings.MIN_EDGE_OPACITY in 1 until ToolSettings.DEFAULT_EDGE_OPACITY)
+        assertEquals(100, ToolSettings.MAX_EDGE_OPACITY)
+        assertEquals(ToolSettings.DEFAULT_EDGE_OPACITY / 100f, EdgeTreeOverlay.IDLE_ALPHA, 0.0001f)
     }
 }

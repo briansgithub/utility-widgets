@@ -411,6 +411,30 @@ class MainActivity : Activity() {
                 }
             })
         })
+        val minOpacity = ToolSettings.MIN_EDGE_OPACITY
+        val maxOpacity = ToolSettings.MAX_EDGE_OPACITY
+        val opacityLabel = TextView(this).apply {
+            text = getString(R.string.edge_tree_opacity, ToolSettings.edgeTreeOpacity(this@MainActivity))
+            setTextColor(0xFFB6C2CF.toInt())
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        card.addView(opacityLabel)
+        card.addView(SeekBar(this).apply {
+            max = maxOpacity - minOpacity
+            progress = ToolSettings.edgeTreeOpacity(this@MainActivity) - minOpacity
+            contentDescription = getString(R.string.edge_tree_opacity_description, minOpacity, maxOpacity)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val opacity = progress + minOpacity
+                    opacityLabel.text = getString(R.string.edge_tree_opacity, opacity)
+                    ToolSettings.setEdgeTreeOpacity(this@MainActivity, opacity)
+                    updateAppearance()
+                }
+            })
+        })
         card.addView(FloatingColorPicker(this, OverlayService.WIDGET_EDGE_TREE) { color ->
             ToolSettings.prefs(this).edit().putInt("${OverlayService.WIDGET_EDGE_TREE}_color", color).apply()
             updateAppearance()
