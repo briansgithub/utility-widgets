@@ -41,7 +41,7 @@ data class EdgeRect(val left: Int, val top: Int, val right: Int, val bottom: Int
     }
 }
 
-/** Level-2 leaf node specification inside a branch. */
+/** Level-2 (or Level-3) leaf node specification inside a branch or parent leaf. */
 data class EdgeLeafSpec(
     val id: String,
     val label: String,
@@ -49,6 +49,7 @@ data class EdgeLeafSpec(
     val active: Boolean,
     val accentColor: Int = 0,
     val isRadio: Boolean = false,
+    val children: List<EdgeLeafSpec> = emptyList(),
     val onSelect: () -> Unit,
 )
 
@@ -61,6 +62,7 @@ data class EdgeBranchSpec(
     val directActive: Boolean? = null,
     val accentColor: Int = 0,
     val directAction: (() -> Unit)? = null,
+    val invokeDirectOnStickyTap: Boolean = true,
     val children: List<EdgeLeafSpec>,
 )
 
@@ -78,6 +80,10 @@ data class EdgeTreeMetrics(
     val col2Spacing: Int,
     val zoneHysteresis: Int,
     val verticalOvershoot: Int,
+    val col3Gap: Int = (col2Gap * 2 / 3).coerceAtLeast(10),
+    val col3Width: Int = (col2Width * 2 / 3).coerceAtLeast(88),
+    val col3Height: Int = col2Height,
+    val col3Spacing: Int = col2Spacing,
 ) {
     companion object {
         const val DEAD_ZONE_WIDTH_DP = 24
@@ -85,6 +91,9 @@ data class EdgeTreeMetrics(
         /** Previous 24 dp edge buffer plus exactly one Level-1 child node width (68 dp). */
         const val COL1_GAP_DP = DEAD_ZONE_WIDTH_DP + COL1_WIDTH_DP
         const val COL2_HEIGHT_DP = 56
+        const val COL3_GAP_DP = 12
+        const val COL3_WIDTH_DP = 96
+        const val COL3_HEIGHT_DP = 48
 
         fun defaults(dp: (Int) -> Int): EdgeTreeMetrics = EdgeTreeMetrics(
             pad = dp(10),
@@ -99,6 +108,10 @@ data class EdgeTreeMetrics(
             col2Spacing = dp(8),
             zoneHysteresis = dp(10),
             verticalOvershoot = dp(28),
+            col3Gap = dp(COL3_GAP_DP),
+            col3Width = dp(COL3_WIDTH_DP),
+            col3Height = dp(COL3_HEIGHT_DP),
+            col3Spacing = dp(8),
         )
     }
 }
@@ -108,7 +121,8 @@ sealed class EdgeHit {
     data object Cancel : EdgeHit()
     data class Branch(val id: EdgeBranchId) : EdgeHit()
     data class Leaf(val branchId: EdgeBranchId, val leafIndex: Int) : EdgeHit()
-    data class Outside(val activeBranch: EdgeBranchId?) : EdgeHit()
+    data class Grandchild(val branchId: EdgeBranchId, val leafIndex: Int, val childIndex: Int) : EdgeHit()
+    data class Outside(val activeBranch: EdgeBranchId?, val activeLeafIndex: Int = -1) : EdgeHit()
 }
 
 /**
@@ -171,29 +185,96 @@ class EdgeTreeLayout(
         if (children.isEmpty()) return emptyList()
 
         val parentRect = col1Rects[idx]
-        val totalHeight = children.size * metrics.col2Height +
-            (children.size - 1).coerceAtLeast(0) * metrics.col2Spacing
+        val hasCol3 = children.any { it.children.isNotEmpty() }
+        val (gap2, width2, _, _) = col23Metrics(hasCol3)
+        val (rowHeight, rowSpacing) = fitVerticalMetrics(children.size, metrics.col2Height, metrics.col2Spacing)
+
+        val totalHeight = children.size * rowHeight + (children.size - 1).coerceAtLeast(0) * rowSpacing
         val minTop = safe.top + metrics.pad
         val maxTop = (safe.bottom - metrics.pad - totalHeight).coerceAtLeast(minTop)
         val startTop = (parentRect.centerY - totalHeight / 2).coerceIn(minTop, maxTop)
 
         val col2Left = when (side) {
-            EdgeSide.LEFT -> parentRect.right + effectiveCol2Gap
-            EdgeSide.RIGHT -> parentRect.left - effectiveCol2Gap - effectiveCol2Width
+            EdgeSide.LEFT -> parentRect.right + gap2
+            EdgeSide.RIGHT -> parentRect.left - gap2 - width2
         }
         return List(children.size) { i ->
-            val top = startTop + i * (metrics.col2Height + metrics.col2Spacing)
-            EdgeRect(col2Left, top, col2Left + effectiveCol2Width, top + metrics.col2Height)
+            val top = startTop + i * (rowHeight + rowSpacing)
+            EdgeRect(col2Left, top, col2Left + width2, top + rowHeight)
         }
     }
 
+    /** Computes Column 3 grandchild rects horizontally adjacent to leaf [leafIndex] of [branchId]. */
+    fun col3RectsFor(branchId: EdgeBranchId, leafIndex: Int): List<EdgeRect> {
+        val idx = branchIndex(branchId)
+        if (idx !in branches.indices) return emptyList()
+        val leaf = branches[idx].children.getOrNull(leafIndex) ?: return emptyList()
+        val grandchildren = leaf.children
+        if (grandchildren.isEmpty()) return emptyList()
+
+        val parentRect = col2RectsFor(branchId).getOrNull(leafIndex) ?: return emptyList()
+        val (_, _, gap3, width3) = col23Metrics(hasCol3 = true)
+        val (rowHeight, rowSpacing) = fitVerticalMetrics(grandchildren.size, metrics.col3Height, metrics.col3Spacing)
+
+        val totalHeight = grandchildren.size * rowHeight + (grandchildren.size - 1).coerceAtLeast(0) * rowSpacing
+        val minTop = safe.top + metrics.pad
+        val maxTop = (safe.bottom - metrics.pad - totalHeight).coerceAtLeast(minTop)
+        val startTop = (parentRect.centerY - totalHeight / 2).coerceIn(minTop, maxTop)
+
+        val col3Left = when (side) {
+            EdgeSide.LEFT -> parentRect.right + gap3
+            EdgeSide.RIGHT -> parentRect.left - gap3 - width3
+        }
+        return List(grandchildren.size) { i ->
+            val top = startTop + i * (rowHeight + rowSpacing)
+            EdgeRect(col3Left, top, col3Left + width3, top + rowHeight)
+        }
+    }
+
+    private fun col23Metrics(hasCol3: Boolean): IntArray {
+        if (!hasCol3) return intArrayOf(effectiveCol2Gap, effectiveCol2Width, 0, 0)
+        val availAfterCol1 = (safe.width - col1FarInward - metrics.pad).coerceAtLeast(160)
+        val desired = effectiveCol2Gap + effectiveCol2Width + metrics.col3Gap + metrics.col3Width
+        if (desired <= availAfterCol1) {
+            return intArrayOf(effectiveCol2Gap, effectiveCol2Width, metrics.col3Gap, metrics.col3Width)
+        }
+        val scale = availAfterCol1.toFloat() / desired.toFloat()
+        val g2 = (effectiveCol2Gap * scale).toInt().coerceAtLeast(8)
+        val g3 = (metrics.col3Gap * scale).toInt().coerceAtLeast(8)
+        val w3 = (metrics.col3Width * scale).toInt().coerceAtLeast(72)
+        val w2 = (availAfterCol1 - g2 - g3 - w3).coerceAtLeast(84)
+        return intArrayOf(g2, w2, g3, w3)
+    }
+
+    private fun fitVerticalMetrics(count: Int, desiredHeight: Int, desiredSpacing: Int): Pair<Int, Int> {
+        val availH = (safe.height - metrics.pad * 2).coerceAtLeast(desiredHeight)
+        val desiredTotal = count * desiredHeight + (count - 1).coerceAtLeast(0) * desiredSpacing
+        if (desiredTotal <= availH) return desiredHeight to desiredSpacing
+        val scale = availH.toFloat() / desiredTotal.toFloat()
+        val h = (desiredHeight * scale).toInt().coerceAtLeast(36)
+        val s = (desiredSpacing * scale).toInt().coerceAtLeast(4)
+        return h to s
+    }
+
+    /** Backwards-compatible 2-level corridor hit-test overload. */
+    fun hitTest(x: Int, y: Int, activeBranch: EdgeBranchId?, wasInZone2: Boolean): EdgeHit =
+        hitTest(x, y, activeBranch, activeLeafIndex = -1, wasInZone2 = wasInZone2, wasInZone3 = false)
+
     /**
-     * Corridor-locked hit-test:
+     * 3-level corridor-locked hit-test:
      * - Zone 0 (near edge): [EdgeHit.Cancel]
-     * - Zone 1 (Column 1 band): selects Top / Middle / Bottom Level-1 branch with generous Y bands
-     * - Zone 2 (Column 2 band): locks [activeBranch] and selects the leaf under [y]
+     * - Zone 1 (Column 1 band): selects Level-1 branch
+     * - Zone 2 (Column 2 band): locks [activeBranch] and selects leaf under [y]
+     * - Zone 3 (Column 3 band): locks [activeBranch] + [activeLeafIndex] and selects grandchild under [y]
      */
-    fun hitTest(x: Int, y: Int, activeBranch: EdgeBranchId?, wasInZone2: Boolean): EdgeHit {
+    fun hitTest(
+        x: Int,
+        y: Int,
+        activeBranch: EdgeBranchId?,
+        activeLeafIndex: Int,
+        wasInZone2: Boolean,
+        wasInZone3: Boolean,
+    ): EdgeHit {
         if (branches.isEmpty() || col1Rects.isEmpty()) return EdgeHit.Cancel
         val inward = when (side) {
             EdgeSide.LEFT -> x - safe.left
@@ -201,13 +282,36 @@ class EdgeTreeLayout(
         }
         if (inward < metrics.deadZoneWidth) return EdgeHit.Cancel
 
-        val enterZone2 = col1FarInward + effectiveCol2Gap / 3
-        val stayZone2 = col1FarInward - metrics.zoneHysteresis
-        val inZone2 = if (wasInZone2) inward >= stayZone2 else inward >= enterZone2
+        val branchSpec = activeBranch?.let { id -> branches.firstOrNull { it.id == id } }
+        val hasCol3 = branchSpec?.children?.any { it.children.isNotEmpty() } == true
+        val (gap2, width2, gap3, _) = col23Metrics(hasCol3)
 
-        if (inZone2 && activeBranch != null) {
+        val enterZone2 = col1FarInward + gap2 / 3
+        val stayZone2 = col1FarInward - metrics.zoneHysteresis
+        val inZone2Or3 = if (wasInZone2 || wasInZone3) inward >= stayZone2 else inward >= enterZone2
+
+        if (inZone2Or3 && activeBranch != null) {
             val leaves = col2RectsFor(activeBranch)
             if (leaves.isEmpty()) return EdgeHit.Branch(activeBranch)
+
+            val col2FarInward = col1FarInward + gap2 + width2
+            val enterZone3 = col2FarInward + gap3 / 3
+            val stayZone3 = col2FarInward - metrics.zoneHysteresis
+            val activeLeafHasChildren = branchSpec?.children?.getOrNull(activeLeafIndex)?.children?.isNotEmpty() == true
+            val inZone3 = activeLeafHasChildren &&
+                if (wasInZone3) inward >= stayZone3 else inward >= enterZone3
+
+            if (inZone3) {
+                val grandchildren = col3RectsFor(activeBranch, activeLeafIndex)
+                if (grandchildren.isNotEmpty()) {
+                    val topBound = grandchildren.first().top - metrics.verticalOvershoot
+                    val bottomBound = grandchildren.last().bottom + metrics.verticalOvershoot
+                    if (y !in topBound..bottomBound) return EdgeHit.Outside(activeBranch, activeLeafIndex)
+                    val childIdx = findNearestVerticalBand(grandchildren, y)
+                    return EdgeHit.Grandchild(activeBranch, activeLeafIndex, childIdx)
+                }
+            }
+
             val topBound = leaves.first().top - metrics.verticalOvershoot
             val bottomBound = leaves.last().bottom + metrics.verticalOvershoot
             if (y !in topBound..bottomBound) return EdgeHit.Outside(activeBranch)

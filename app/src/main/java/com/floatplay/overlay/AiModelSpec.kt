@@ -23,6 +23,7 @@ data class AiModelOption(
     val matchKey: String = displayName,
     val supportsThinking: Boolean = true,
     val locked: Boolean = false,
+    val thinkingLevels: List<String> = emptyList(),
 )
 
 data class AiCatalog(
@@ -428,7 +429,7 @@ object AiModelParsing {
         AiFamily.ANTIGRAVITY_WEB -> AiCatalog(
             models = listOf(
                 AiModelOption("Gemini Neon", "Gemini Neon", supportsThinking = true),
-                AiModelOption("Gemini Carbon", "Gemini Carbon", supportsThinking = true),
+                AiModelOption("Gemini Carbon", "Gemini Carbon", supportsThinking = true, thinkingLevels = listOf("Low", "Medium", "High")),
                 AiModelOption("Gemini Helium", "Gemini Helium", supportsThinking = true),
                 AiModelOption("Gemini Hydrogen", "Gemini Hydrogen", supportsThinking = true),
                 AiModelOption("Orchestrator (Neon)", "Orchestrator (Neon)", supportsThinking = false),
@@ -455,7 +456,8 @@ object AiModelParsing {
                 .append(cleanField(m.displayName)).append('\t')
                 .append(cleanField(m.matchKey)).append('\t')
                 .append(if (m.supportsThinking) '1' else '0').append('\t')
-                .append(if (m.locked) '1' else '0').append('\n')
+                .append(if (m.locked) '1' else '0').append('\t')
+                .append(m.thinkingLevels.joinToString("|") { cleanField(it) }).append('\n')
         }
         for (lvl in catalog.thinkingLevels) {
             append("L\t").append(cleanField(lvl)).append('\n')
@@ -478,7 +480,12 @@ object AiModelParsing {
                     val matchKey = parts.getOrNull(2)?.trim().orEmpty().ifEmpty { name }
                     val supportsThinking = parts.getOrNull(3) != "0"
                     val locked = parts.getOrNull(4) == "1"
-                    models.add(AiModelOption(name, matchKey, supportsThinking, locked))
+                    val perModelLevels = parts.getOrNull(5)
+                        ?.split('|')
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        .orEmpty()
+                    models.add(AiModelOption(name, matchKey, supportsThinking, locked, perModelLevels))
                 }
                 "L" -> {
                     val lvl = parts.getOrNull(1)?.trim().orEmpty()
@@ -538,13 +545,37 @@ object AiModelCatalogStore {
         family: AiFamily,
         models: List<AiModelOption>?,
         thinkingLevels: List<String>?,
+        forModelName: String? = null,
         replaceAll: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
     ): AiCatalog {
         val current = catalog(context, family)
         val acceptModels = models != null && (replaceAll || models.size >= 2)
         val acceptThinking = thinkingLevels != null && (replaceAll || thinkingLevels.size >= current.thinkingLevels.size)
-        val mergedModels = if (acceptModels) models!! else current.models
+        var mergedModels = if (acceptModels) {
+            // Preserve previously discovered per-model thinking levels when refreshing the model list.
+            models!!.map { fresh ->
+                val prev = current.models.firstOrNull { AiModelParsing.modelMatches(it.displayName, fresh.displayName) }
+                if (fresh.thinkingLevels.isEmpty() && prev != null && prev.thinkingLevels.isNotEmpty()) {
+                    fresh.copy(thinkingLevels = prev.thinkingLevels)
+                } else {
+                    fresh
+                }
+            }
+        } else {
+            current.models
+        }
+        var perModelUpdated = false
+        if (!forModelName.isNullOrBlank() && !thinkingLevels.isNullOrEmpty()) {
+            mergedModels = mergedModels.map { opt ->
+                if (AiModelParsing.modelMatches(opt.displayName, forModelName) && opt.thinkingLevels != thinkingLevels) {
+                    perModelUpdated = true
+                    opt.copy(thinkingLevels = thinkingLevels)
+                } else {
+                    opt
+                }
+            }
+        }
         val mergedThinking = if (acceptThinking) {
             thinkingLevels!!
         } else if (thinkingLevels != null && thinkingLevels.isNotEmpty()) {
@@ -558,7 +589,7 @@ object AiModelCatalogStore {
         } else {
             current.thinkingLevels
         }
-        val changed = acceptModels || acceptThinking || mergedThinking != current.thinkingLevels
+        val changed = acceptModels || acceptThinking || perModelUpdated || mergedThinking != current.thinkingLevels
         val updated = AiCatalog(
             models = mergedModels,
             thinkingLevels = mergedThinking,

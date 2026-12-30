@@ -50,11 +50,14 @@ internal class EdgeTreeOverlay(
     private var currentBranches: List<EdgeBranchSpec> = emptyList()
     private var activeBranch: EdgeBranchId? = null
     private var activeLeafIndex: Int = -1
+    private var activeGrandchildIndex: Int = -1
     private var inZone2: Boolean = false
+    private var inZone3: Boolean = false
     private var stickyMode: Boolean = false
 
     private val col1Views = mutableListOf<View>()
     private val col2Views = mutableListOf<View>()
+    private val col3Views = mutableListOf<View>()
 
     private val accent get() = ToolSettings.edgeTreeColor(context)
     private val accentText get() = if (Color.luminance(accent) > 0.48f) 0xFF10151C.toInt() else Color.WHITE
@@ -130,10 +133,13 @@ internal class EdgeTreeOverlay(
         currentBranches = emptyList()
         activeBranch = null
         activeLeafIndex = -1
+        activeGrandchildIndex = -1
         inZone2 = false
+        inZone3 = false
         stickyMode = false
         col1Views.clear()
         col2Views.clear()
+        col3Views.clear()
         styleHandlePill(ToolSettings.edgeTreeSide(context, currentOrientation), active = false)
     }
 
@@ -310,10 +316,15 @@ internal class EdgeTreeOverlay(
             metrics = buildMetrics(),
         )
         activeLayout = layout
-        // In sticky mode, pre-open the middle Hover speak branch so Column 2 is immediately visible.
-        activeBranch = if (sticky) EdgeBranchId.HOVER_SPEAK else null
+        // In sticky mode, pre-open Gemini when in a supported AI surface, otherwise Hover speak.
+        val aiBranchReady = currentBranches.firstOrNull { it.id == EdgeBranchId.AI_MODEL }?.children?.isNotEmpty() == true
+        activeBranch = if (sticky) {
+            if (aiBranchReady) EdgeBranchId.AI_MODEL else EdgeBranchId.HOVER_SPEAK
+        } else null
         activeLeafIndex = -1
+        activeGrandchildIndex = -1
         inZone2 = false
+        inZone3 = false
 
         val layer = TreeLayer(context).apply {
             setBackgroundColor(if (sticky) 0x2E000000 else 0x3A000000)
@@ -352,37 +363,60 @@ internal class EdgeTreeOverlay(
     private fun trackDrag(rawX: Int, rawY: Int) {
         val layout = activeLayout ?: return
         val layer = treeLayer ?: return
-        val hit = layout.hitTest(rawX, rawY, activeBranch, inZone2)
+        val hit = layout.hitTest(rawX, rawY, activeBranch, activeLeafIndex, inZone2, inZone3)
         val prevBranch = activeBranch
         val prevLeaf = activeLeafIndex
+        val prevGrandchild = activeGrandchildIndex
 
         when (hit) {
             EdgeHit.Cancel -> {
                 activeBranch = null
                 activeLeafIndex = -1
+                activeGrandchildIndex = -1
                 inZone2 = false
+                inZone3 = false
             }
             is EdgeHit.Branch -> {
                 activeBranch = hit.id
                 activeLeafIndex = -1
+                activeGrandchildIndex = -1
                 inZone2 = false
+                inZone3 = false
             }
             is EdgeHit.Leaf -> {
                 activeBranch = hit.branchId
                 activeLeafIndex = hit.leafIndex
+                activeGrandchildIndex = -1
                 inZone2 = true
+                inZone3 = false
+            }
+            is EdgeHit.Grandchild -> {
+                activeBranch = hit.branchId
+                activeLeafIndex = hit.leafIndex
+                activeGrandchildIndex = hit.childIndex
+                inZone2 = true
+                inZone3 = true
             }
             is EdgeHit.Outside -> {
                 activeBranch = hit.activeBranch
-                activeLeafIndex = -1
+                activeLeafIndex = hit.activeLeafIndex
+                activeGrandchildIndex = -1
             }
         }
 
         if (activeBranch != prevBranch) {
             layer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            clearColumn3(layer)
             if (activeBranch != null) populateColumn2(layer, layout, activeBranch!!, animate = true)
             else clearColumn2(layer)
-        } else if (activeLeafIndex != prevLeaf && activeLeafIndex >= 0) {
+        } else if (activeLeafIndex != prevLeaf) {
+            if (activeLeafIndex >= 0) {
+                layer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                activeBranch?.let { populateColumn3(layer, layout, it, activeLeafIndex, animate = true) }
+            } else {
+                clearColumn3(layer)
+            }
+        } else if (activeGrandchildIndex != prevGrandchild && activeGrandchildIndex >= 0) {
             layer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         }
         refreshStyles()
@@ -393,15 +427,21 @@ internal class EdgeTreeOverlay(
         trackDrag(rawX, rawY)
         val branch = activeBranch
         val leafIdx = activeLeafIndex
+        val grandchildIdx = activeGrandchildIndex
+        val wasInCol2Or3 = inZone2 || inZone3
         val branchesSnapshot = currentBranches
         dismissTree()
         if (branch == null) return
         val spec = branchesSnapshot.firstOrNull { it.id == branch } ?: return
-        if (leafIdx in spec.children.indices) {
-            spec.children[leafIdx].onSelect()
-        } else if (!inZone2 && spec.directAction != null) {
-            // Releasing directly on a branch with a direct action (Journal or Hover speak) invokes it.
-            spec.directAction.invoke()
+        val leaf = spec.children.getOrNull(leafIdx)
+        val grandchild = leaf?.children?.getOrNull(grandchildIdx)
+        when {
+            grandchild != null -> grandchild.onSelect()
+            leaf != null -> leaf.onSelect()
+            !wasInCol2Or3 && spec.directAction != null -> {
+                // Releasing directly on a branch with a direct action (Journal, Gemini, or Hover speak) invokes it.
+                spec.directAction.invoke()
+            }
         }
     }
 
@@ -419,7 +459,14 @@ internal class EdgeTreeOverlay(
         )
         activeLayout = updatedLayout
         populateColumn1(layer, updatedLayout, animate = false)
-        activeBranch?.let { populateColumn2(layer, updatedLayout, it, animate = false) }
+        activeBranch?.let { branchId ->
+            populateColumn2(layer, updatedLayout, branchId, animate = false)
+            if (activeLeafIndex >= 0) {
+                populateColumn3(layer, updatedLayout, branchId, activeLeafIndex, animate = false)
+            } else {
+                clearColumn3(layer)
+            }
+        }
         layer.invalidate()
     }
 
@@ -440,11 +487,13 @@ internal class EdgeTreeOverlay(
                     branch.directAction.invoke()
                     return@setOnClickListener
                 }
-                if (branch.directAction != null) {
+                if (branch.directAction != null && branch.invokeDirectOnStickyTap) {
                     branch.directAction.invoke()
                 }
                 activeBranch = branch.id
                 activeLeafIndex = -1
+                activeGrandchildIndex = -1
+                clearColumn3(layer)
                 if (stickyMode) {
                     refreshStickyState()
                 }
@@ -478,8 +527,20 @@ internal class EdgeTreeOverlay(
             val chip = buildLeafChip(leaf)
             chip.setOnClickListener {
                 layer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                leaf.onSelect()
-                if (stickyMode) refreshStickyState() else dismissTree()
+                if (stickyMode && leaf.children.isNotEmpty()) {
+                    activeLeafIndex = idx
+                    activeGrandchildIndex = -1
+                    populateColumn3(layer, layout, branchId, idx, animate = true)
+                    layer.invalidate()
+                } else {
+                    if (branchId == EdgeBranchId.AI_MODEL) {
+                        dismissTree()
+                        leaf.onSelect()
+                    } else {
+                        leaf.onSelect()
+                        if (stickyMode) refreshStickyState() else dismissTree()
+                    }
+                }
             }
             val lp = FrameLayout.LayoutParams(rect.width, rect.height).apply {
                 leftMargin = rect.left - origin[0]
@@ -500,6 +561,52 @@ internal class EdgeTreeOverlay(
     private fun clearColumn2(layer: TreeLayer) {
         col2Views.forEach(layer::removeView)
         col2Views.clear()
+        clearColumn3(layer)
+    }
+
+    private fun populateColumn3(
+        layer: TreeLayer,
+        layout: EdgeTreeLayout,
+        branchId: EdgeBranchId,
+        leafIndex: Int,
+        animate: Boolean,
+    ) {
+        clearColumn3(layer)
+        val branch = layout.branches.firstOrNull { it.id == branchId } ?: return
+        val parentLeaf = branch.children.getOrNull(leafIndex) ?: return
+        if (parentLeaf.children.isEmpty()) return
+        val rects = layout.col3RectsFor(branchId, leafIndex)
+        val origin = IntArray(2).also(layer::getLocationOnScreen)
+        val slideOffset = if (layout.side == EdgeSide.LEFT) -dp(14).toFloat() else dp(14).toFloat()
+        val interp = DecelerateInterpolator(2f)
+
+        parentLeaf.children.forEachIndexed { idx, child ->
+            val rect = rects[idx]
+            val chip = buildLeafChip(child, compact = true)
+            chip.setOnClickListener {
+                layer.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                dismissTree()
+                child.onSelect()
+            }
+            val lp = FrameLayout.LayoutParams(rect.width, rect.height).apply {
+                leftMargin = rect.left - origin[0]
+                topMargin = rect.top - origin[1]
+            }
+            layer.addView(chip, lp)
+            col3Views.add(chip)
+            if (animate) {
+                chip.translationX = slideOffset
+                chip.alpha = 0f
+                chip.animate().translationX(0f).alpha(1f)
+                    .setDuration(80).setStartDelay(idx * 10L).setInterpolator(interp).start()
+            }
+        }
+        refreshStyles()
+    }
+
+    private fun clearColumn3(layer: TreeLayer) {
+        col3Views.forEach(layer::removeView)
+        col3Views.clear()
     }
 
     private fun buildBranchChip(branch: EdgeBranchSpec): FrameLayout = FrameLayout(context).apply {
@@ -543,30 +650,46 @@ internal class EdgeTreeOverlay(
         )
     }
 
-    private fun buildLeafChip(leaf: EdgeLeafSpec): LinearLayout = LinearLayout(context).apply {
+    private fun buildLeafChip(leaf: EdgeLeafSpec, compact: Boolean = false): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(10), 0, dp(9), 0)
+        setPadding(dp(if (compact) 10 else 10), 0, dp(if (compact) 8 else 9), 0)
         outlineProvider = ViewOutlineProvider.BACKGROUND
         elevation = dp(4).toFloat()
         isClickable = true
         contentDescription = leaf.label
 
-        val icon = ImageView(context).apply {
-            setImageResource(leaf.iconRes)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        if (leaf.iconRes != 0) {
+            val icon = ImageView(context).apply {
+                tag = "icon"
+                setImageResource(leaf.iconRes)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            addView(icon, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) })
         }
         val title = TextView(context).apply {
+            tag = "title"
             text = leaf.label
-            textSize = 12.5f
+            textSize = if (compact) 12f else 12.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            maxLines = 1
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
         }
-        val indicator: View = if (leaf.isRadio) {
-            TextView(context).apply {
+        addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val indicator: View = when {
+            leaf.children.isNotEmpty() -> TextView(context).apply {
+                tag = "chevron"
+                text = "›"
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            leaf.isRadio -> TextView(context).apply {
                 tag = "radio"
                 textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
@@ -574,12 +697,9 @@ internal class EdgeTreeOverlay(
                 includeFontPadding = false
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
-        } else {
-            View(context).apply { tag = "dot" }
+            else -> View(context).apply { tag = "dot" }
         }
-        addView(icon, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) })
-        addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        if (leaf.isRadio) {
+        if (leaf.children.isNotEmpty() || leaf.isRadio) {
             addView(indicator, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(4) })
         } else {
             addView(indicator, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginStart = dp(6) })
@@ -630,43 +750,64 @@ internal class EdgeTreeOverlay(
         col2Views.forEachIndexed { idx, view ->
             val row = view as? LinearLayout ?: return@forEachIndexed
             val leaf = currentBranchSpec?.children?.getOrNull(idx) ?: return@forEachIndexed
-            val selected = inZone2 && idx == activeLeafIndex
+            val selected = (inZone2 || stickyMode) && idx == activeLeafIndex
+            styleLeafChip(row, leaf, selected, accentColor, stroke)
+        }
 
-            val fill = when {
-                selected -> accentColor
-                leaf.active && leaf.accentColor != 0 -> leaf.accentColor
-                leaf.active -> 0xFA1F3645.toInt()
-                else -> 0xFA151E27.toInt()
+        val currentLeafSpec = currentBranchSpec?.children?.getOrNull(activeLeafIndex)
+        col3Views.forEachIndexed { idx, view ->
+            val row = view as? LinearLayout ?: return@forEachIndexed
+            val child = currentLeafSpec?.children?.getOrNull(idx) ?: return@forEachIndexed
+            val selected = inZone3 && idx == activeGrandchildIndex
+            styleLeafChip(row, child, selected, accentColor, stroke)
+        }
+    }
+
+    private fun styleLeafChip(
+        row: LinearLayout,
+        leaf: EdgeLeafSpec,
+        selected: Boolean,
+        accentColor: Int,
+        stroke: Int,
+    ) {
+        val fill = when {
+            selected -> accentColor
+            leaf.active && leaf.accentColor != 0 -> leaf.accentColor
+            leaf.active -> 0xFA1F3645.toInt()
+            else -> 0xFA151E27.toInt()
+        }
+        val fg = if (Color.luminance(fill) > 0.45f) 0xFF10151C.toInt() else Color.WHITE
+        row.background = GradientDrawable().apply {
+            cornerRadius = dp(14).toFloat()
+            setColor(fill)
+            setStroke(
+                if (selected) dp(2) else stroke,
+                if (selected) Color.WHITE else if (leaf.active) 0xAA6EDAE5.toInt() else 0x2EFFFFFF,
+            )
+        }
+        row.findViewWithTag<ImageView>("icon")?.setColorFilter(fg)
+        row.findViewWithTag<TextView>("title")?.setTextColor(fg)
+        val chevron = row.findViewWithTag<TextView>("chevron")
+        val radio = row.findViewWithTag<TextView>("radio")
+        val dot = row.findViewWithTag<View>("dot")
+        when {
+            chevron != null -> chevron.setTextColor(if (selected) fg else if (leaf.active) 0xFF6EDAE5.toInt() else 0x99FFFFFF.toInt())
+            radio != null -> {
+                radio.text = if (leaf.active) "✓" else ""
+                radio.setTextColor(if (selected) fg else 0xFF6EDAE5.toInt())
             }
-            val fg = if (Color.luminance(fill) > 0.45f) 0xFF10151C.toInt() else Color.WHITE
-            row.background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(fill)
-                setStroke(
-                    if (selected) dp(2) else stroke,
-                    if (selected) Color.WHITE else if (leaf.active) 0xAA6EDAE5.toInt() else 0x2EFFFFFF,
-                )
-            }
-            (row.getChildAt(0) as? ImageView)?.setColorFilter(fg)
-            (row.getChildAt(1) as? TextView)?.setTextColor(fg)
-            val indicator = row.getChildAt(2)
-            if (leaf.isRadio && indicator is TextView) {
-                indicator.text = if (leaf.active) "✓" else ""
-                indicator.setTextColor(if (selected) fg else 0xFF6EDAE5.toInt())
-            } else {
-                indicator.background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    if (leaf.active) {
-                        setColor(0xFF4ADE80.toInt())
-                    } else {
-                        setColor(Color.TRANSPARENT)
-                        setStroke(dp(1).coerceAtLeast(1), 0x66FFFFFF)
-                    }
+            dot != null -> dot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                if (leaf.active) {
+                    setColor(0xFF4ADE80.toInt())
+                } else {
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dp(1).coerceAtLeast(1), 0x66FFFFFF)
                 }
             }
-            row.scaleX = if (selected) 1.04f else 1f
-            row.scaleY = if (selected) 1.04f else 1f
         }
+        row.scaleX = if (selected) 1.04f else 1f
+        row.scaleY = if (selected) 1.04f else 1f
     }
 
     private fun buildMetrics(): EdgeTreeMetrics = EdgeTreeMetrics.defaults(::dp)
@@ -736,8 +877,22 @@ internal class EdgeTreeOverlay(
             leafRects.forEachIndexed { idx, rect ->
                 val endX = (if (layout.side == EdgeSide.LEFT) rect.left else rect.right) - ox
                 val endY = rect.centerY - oy
-                val paint = if (inZone2 && idx == activeLeafIndex) activePaint else mutedPaint
+                val paint = if ((inZone2 || stickyMode) && idx == activeLeafIndex) activePaint else mutedPaint
                 drawCurve(canvas, startX, startY, endX, endY, paint)
+            }
+
+            // Draw active Column 2 parent → Column 3 grandchildren Bézier links.
+            if (activeLeafIndex !in leafRects.indices) return
+            val col3Rects = layout.col3RectsFor(selectedBranch, activeLeafIndex)
+            if (col3Rects.isEmpty()) return
+            val leafParentRect = leafRects[activeLeafIndex]
+            val c3StartX = (if (layout.side == EdgeSide.LEFT) leafParentRect.right else leafParentRect.left) - ox
+            val c3StartY = leafParentRect.centerY - oy
+            col3Rects.forEachIndexed { idx, rect ->
+                val endX = (if (layout.side == EdgeSide.LEFT) rect.left else rect.right) - ox
+                val endY = rect.centerY - oy
+                val paint = if (inZone3 && idx == activeGrandchildIndex) activePaint else mutedPaint
+                drawCurve(canvas, c3StartX, c3StartY, endX, endY, paint)
             }
         }
 

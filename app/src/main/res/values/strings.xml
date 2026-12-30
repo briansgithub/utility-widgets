@@ -205,7 +205,7 @@
     <string name="edge_tree_position_reset">Edge handle reset to lower-left</string>
     <string name="edge_branch_journal">Journal</string>
     <string name="edge_journal_not_installed">LarkBridge Journal is not installed.</string>
-    <string name="edge_branch_ai_model">AI Model</string>
+    <string name="edge_branch_ai_model">Gemini</string>
     <string name="ai_model_picker_title">AI Model &amp; Thinking</string>
     <string name="ai_model_section_models">MODEL</string>
     <string name="ai_model_section_thinking">THINKING / EFFORT</string>

@@ -559,17 +559,8 @@ class OverlayService : Service() {
                 directAction = ::launchQuickJournal,
                 children = emptyList(),
             ),
-            // Sibling node with UI/UX tools: AI Model & Thinking switcher (only runs in Gemini / Antigravity)
-            EdgeBranchSpec(
-                id = EdgeBranchId.AI_MODEL,
-                label = getString(R.string.edge_branch_ai_model),
-                iconRes = R.drawable.ic_ai_model,
-                activeCount = 0,
-                directActive = AiModelBridge.currentSurface() != null,
-                accentColor = 0xFF2B6CB0.toInt(),
-                directAction = { AiModelBridge.openFromEdgeTree(this) },
-                children = emptyList(),
-            ),
+            // Sibling node with UI/UX tools: Gemini / AI Model switcher (models in Col 2, thinking levels in Col 3)
+            buildAiModelBranch(),
             // UI/UX improvement tools
             EdgeBranchSpec(
                 id = EdgeBranchId.UI_UX,
@@ -628,6 +619,76 @@ class OverlayService : Service() {
                 activeCount = systemTools.count { prefs.getBoolean(enabledKey(it), false) },
                 children = systemTools.map(::toolLeaf),
             ),
+        )
+    }
+
+    private fun buildAiModelBranch(): EdgeBranchSpec {
+        val snap = AiModelBridge.currentTreeSnapshot(this)
+        if (snap == null) {
+            return EdgeBranchSpec(
+                id = EdgeBranchId.AI_MODEL,
+                label = getString(R.string.edge_branch_ai_model),
+                iconRes = R.drawable.ic_ai_model,
+                activeCount = 0,
+                directActive = false,
+                accentColor = 0xFF2B6CB0.toInt(),
+                directAction = { AiModelBridge.openFromEdgeTree(this) },
+                children = emptyList(),
+            )
+        }
+        val availableModels = snap.catalog.models.filter { !it.locked }
+        val modelLeaves = availableModels.map { modelOpt ->
+            val levels = if (modelOpt.supportsThinking) {
+                modelOpt.thinkingLevels.ifEmpty { snap.catalog.thinkingLevels }
+            } else {
+                emptyList()
+            }
+            val isCurrentModel = AiModelParsing.modelMatches(snap.currentState?.model, modelOpt.displayName)
+            val thinkingChildren = levels.map { level ->
+                val isCurrentLevel = isCurrentModel && AiModelParsing.thinkingMatches(snap.currentState?.thinking, level)
+                EdgeLeafSpec(
+                    id = "ai_think_${modelOpt.displayName}_$level",
+                    label = level,
+                    iconRes = 0,
+                    active = isCurrentLevel,
+                    isRadio = true,
+                ) {
+                    AiModelBridge.selectFromEdgeTree(
+                        this,
+                        snap.surface,
+                        AiSelectionTarget(modelOpt.displayName, level),
+                    )
+                }
+            }
+            val fallbackThink = levels.firstOrNull { AiModelParsing.thinkingMatches(it, snap.defaultTarget.thinking) }
+                ?: levels.lastOrNull()
+                ?: snap.defaultTarget.thinking
+            val shortLabel = modelOpt.displayName.removePrefix("Gemini ").ifBlank { modelOpt.displayName }
+            EdgeLeafSpec(
+                id = "ai_model_${modelOpt.displayName}",
+                label = shortLabel,
+                iconRes = R.drawable.ic_ai_model,
+                active = isCurrentModel,
+                isRadio = levels.isEmpty(),
+                children = thinkingChildren,
+            ) {
+                AiModelBridge.selectFromEdgeTree(
+                    this,
+                    snap.surface,
+                    AiSelectionTarget(modelOpt.displayName, fallbackThink),
+                )
+            }
+        }
+        return EdgeBranchSpec(
+            id = EdgeBranchId.AI_MODEL,
+            label = getString(R.string.edge_branch_ai_model),
+            iconRes = R.drawable.ic_ai_model,
+            activeCount = 0,
+            directActive = true,
+            accentColor = 0xFF2B6CB0.toInt(),
+            directAction = { AiModelBridge.openFromEdgeTree(this) },
+            invokeDirectOnStickyTap = false,
+            children = modelLeaves,
         )
     }
 

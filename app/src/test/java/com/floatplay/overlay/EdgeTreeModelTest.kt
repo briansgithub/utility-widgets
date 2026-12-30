@@ -207,6 +207,66 @@ class EdgeTreeModelTest {
         )
     }
 
+    @Test fun threeLevelGeminiBranchFitsInsidePixel9ProAndLocksCorridors() {
+        val density = 3f // Pixel 9 Pro: 1280x2856 @ 480 dpi
+        val dp: (Int) -> Int = { (it * density).toInt() }
+        val prodMetrics = EdgeTreeMetrics.defaults(dp)
+        val rootY = safe.top + (safe.height * 0.74f).toInt()
+
+        val thinking = listOf("Low", "Medium", "High", "Extra High").map { lvl ->
+            EdgeLeafSpec("t_$lvl", lvl, 0, active = lvl == "High", isRadio = true) {}
+        }
+        val models = listOf(
+            EdgeLeafSpec("m_auto", "Auto", 0, active = false, isRadio = true) {},
+            EdgeLeafSpec("m_helium", "Helium", 0, active = false, children = thinking) {},
+            EdgeLeafSpec("m_neon", "Neon", 0, active = true, children = thinking) {},
+        )
+        val branches = sampleBranches().map {
+            if (it.id == EdgeBranchId.AI_MODEL) it.copy(label = "Gemini", children = models) else it
+        }
+
+        // Left edge
+        val leftLayout = EdgeTreeLayout(0, rootY, EdgeSide.LEFT, safe, branches, prodMetrics)
+        val col1 = leftLayout.branchRect(EdgeBranchId.AI_MODEL)!!
+        val col2 = leftLayout.col2RectsFor(EdgeBranchId.AI_MODEL)
+        assertEquals(3, col2.size)
+        assertTrue(leftLayout.col3RectsFor(EdgeBranchId.AI_MODEL, 0).isEmpty())
+        val col3 = leftLayout.col3RectsFor(EdgeBranchId.AI_MODEL, 2)
+        assertEquals(4, col3.size)
+        for (r in col2) {
+            assertTrue(r.left > col1.right)
+            assertTrue(r.right <= safe.right)
+        }
+        for (r in col3) {
+            assertTrue("Col 3 must sit right of Col 2", r.left > col2[2].right)
+            assertTrue("Col 3 must stay inside right safe bound", r.right <= safe.right)
+            assertTrue("Col 3 must stay inside vertical safe bounds", r.top >= safe.top && r.bottom <= safe.bottom)
+        }
+
+        // Corridor-locked hit-test from Zone 1 -> Zone 2 (Neon) -> Zone 3 (High)
+        assertEquals(
+            EdgeHit.Branch(EdgeBranchId.AI_MODEL),
+            leftLayout.hitTest(col1.centerX, col1.centerY, null, -1, false, false),
+        )
+        assertEquals(
+            EdgeHit.Leaf(EdgeBranchId.AI_MODEL, 2),
+            leftLayout.hitTest(col2[2].centerX, col2[2].centerY, EdgeBranchId.AI_MODEL, -1, false, false),
+        )
+        assertEquals(
+            EdgeHit.Grandchild(EdgeBranchId.AI_MODEL, 2, 2),
+            leftLayout.hitTest(col3[2].centerX, col3[2].centerY, EdgeBranchId.AI_MODEL, 2, true, false),
+        )
+
+        // Right edge mirrors cleanly leftward
+        val rightLayout = EdgeTreeLayout(safe.right, rootY, EdgeSide.RIGHT, safe, branches, prodMetrics)
+        val rCol2 = rightLayout.col2RectsFor(EdgeBranchId.AI_MODEL)
+        val rCol3 = rightLayout.col3RectsFor(EdgeBranchId.AI_MODEL, 2)
+        for (r in rCol3) {
+            assertTrue("Col 3 must sit left of Col 2 on right edge", r.right < rCol2[2].left)
+            assertTrue("Col 3 must stay inside left safe bound", r.left >= safe.left)
+        }
+    }
+
     @Test fun edgeHandleConstantsAreWideAndHighOpacity() {
         assertTrue(EdgeTreeOverlay.HANDLE_TOUCH_WIDTH_DP >= 32)
         assertTrue(EdgeTreeOverlay.HANDLE_VISIBLE_WIDTH_DP >= 12)

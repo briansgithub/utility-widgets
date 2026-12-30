@@ -15,6 +15,14 @@ import android.widget.Toast
 import java.lang.ref.WeakReference
 import java.util.Locale
 
+/** Snapshot of the active AI interface and its available models/thinking levels for the Edge Tree. */
+data class AiTreeSnapshot(
+    val surface: AiSurface,
+    val currentState: AiCurrentState?,
+    val catalog: AiCatalog,
+    val defaultTarget: AiSelectionTarget,
+)
+
 /** In-process bridge between [OverlayService] (Edge Tree) and [MacroAccessibilityService]. */
 object AiModelBridge {
     private var controllerRef: WeakReference<AiModelController>? = null
@@ -28,6 +36,18 @@ object AiModelBridge {
     }
 
     fun currentSurface(): AiSurface? = controllerRef?.get()?.detectCurrentSurface()
+
+    fun currentTreeSnapshot(context: Context): AiTreeSnapshot? =
+        controllerRef?.get()?.currentTreeSnapshot()
+
+    fun selectFromEdgeTree(context: Context, surface: AiSurface, target: AiSelectionTarget) {
+        val controller = controllerRef?.get()
+        if (controller == null) {
+            Toast.makeText(context, R.string.macro_accessibility_needed, Toast.LENGTH_LONG).show()
+            return
+        }
+        controller.scheduleSelectFromEdgeTree(surface, target)
+    }
 
     fun openFromEdgeTree(context: Context) {
         val controller = controllerRef?.get()
@@ -179,6 +199,24 @@ internal class AiModelController(
     }
 
     fun detectCurrentSurface(): AiSurface? = captureSnapshot()?.surface
+
+    fun currentTreeSnapshot(): AiTreeSnapshot? {
+        val snapshot = captureSnapshot() ?: return null
+        passiveScrape(snapshot)
+        val surface = snapshot.surface
+        return AiTreeSnapshot(
+            surface = surface,
+            currentState = readCurrentState(snapshot),
+            catalog = AiModelCatalogStore.catalog(service, surface.family),
+            defaultTarget = AiModelCatalogStore.defaultTarget(service, surface.family),
+        )
+    }
+
+    fun scheduleSelectFromEdgeTree(surface: AiSurface, target: AiSelectionTarget) {
+        AiModelCatalogStore.setDefaultTarget(service, surface.family, target)
+        autoAppliedThisSession = true
+        handler.postDelayed({ startSelection(surface, target, silent = false) }, 80L)
+    }
 
     fun scheduleOpenPickerForCurrentSurface() {
         handler.postDelayed({ openPickerForCurrentSurface() }, 70L)
@@ -792,14 +830,18 @@ internal class AiModelController(
                 val texts = snapshot.allNodes.mapNotNull { it.bestLabel.takeIf { s -> s.isNotEmpty() } }
                 val (models, thinking) = AiModelParsing.scrapeAntigravityAppSheet(texts)
                 if (models != null || thinking != null) {
-                    AiModelCatalogStore.mergeDiscovered(service, family, models, thinking)
+                    val backIdx = texts.indexOfFirst { it.equals("Back", ignoreCase = true) }
+                    val effortModel = if (thinking != null && backIdx >= 0) texts.getOrNull(backIdx + 1) else null
+                    AiModelCatalogStore.mergeDiscovered(service, family, models, thinking, forModelName = effortModel)
                 }
             }
             AiSurface.ANTIGRAVITY_WEB, AiSurface.ANTIGRAVITY_PWA -> {
                 val texts = snapshot.allNodes.mapNotNull { it.bestLabel.takeIf { s -> s.isNotEmpty() } }
                 val (models, thinking) = AiModelParsing.scrapeAntigravityWebSheet(texts)
                 if (models != null || thinking != null) {
-                    AiModelCatalogStore.mergeDiscovered(service, family, models, thinking)
+                    val effortIdx = texts.indexOfFirst { it.equals("Thinking effort", ignoreCase = true) }
+                    val effortModel = if (thinking != null && effortIdx > 0) texts.getOrNull(effortIdx - 1) else null
+                    AiModelCatalogStore.mergeDiscovered(service, family, models, thinking, forModelName = effortModel)
                 }
             }
         }
