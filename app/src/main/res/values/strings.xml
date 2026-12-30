@@ -202,6 +202,12 @@
     <string name="edge_tree_opacity">Handle opacity: %1$d%%</string>
     <string name="edge_tree_opacity_description">Edge handle opacity, %1$d to %2$d percent</string>
     <string name="edge_tree_reset_position">Reset handle to lower-left</string>
+    <string name="ai_default_title">Gemini default model</string>
+    <string name="ai_default_description">Applied automatically when Gemini or Antigravity opens, but only if the current model or thinking level is different. Picking a model in the handle tree also updates it.</string>
+    <string name="ai_default_auto_apply">Auto-apply on open</string>
+    <string name="ai_family_gemini">Gemini (app and gemini.google.com)</string>
+    <string name="ai_family_agy_app">Antigravity app</string>
+    <string name="ai_family_agy_web">Antigravity web and PWA</string>
     <string name="edge_tree_position_reset">Edge handle reset to lower-left</string>
     <string name="edge_branch_journal">Journal</string>
     <string name="edge_journal_not_installed">LarkBridge Journal is not installed.</string>

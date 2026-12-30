@@ -97,6 +97,7 @@ class MainActivity : Activity() {
         })
 
         edgeTreeSwitch = addEdgeTreeCard(root)
+        addAiModelCard(root)
         masterSwitch = addWidgetRow(root, R.string.master_widget_title, R.string.master_widget_description)
         playSwitch = addWidgetRow(root, R.string.play_widget_title, R.string.play_widget_description)
         rotateSwitch = addWidgetRow(root, R.string.rotate_widget_title, R.string.rotate_widget_description)
@@ -450,6 +451,100 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         return toggle
+    }
+
+    private fun addAiModelCard(root: LinearLayout) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setBackgroundColor(0xFF202B35.toInt())
+        }
+        card.addView(TextView(this).apply {
+            text = getString(R.string.ai_default_title)
+            textSize = 18f
+            setTextColor(0xFFF2F5FA.toInt())
+        })
+        card.addView(TextView(this).apply {
+            text = getString(R.string.ai_default_description)
+            textSize = 14f
+            setTextColor(0xFFB6C2CF.toInt())
+            setPadding(0, dp(4), 0, dp(8))
+        })
+        card.addView(Switch(this).apply {
+            text = getString(R.string.ai_default_auto_apply)
+            isChecked = AiModelCatalogStore.autoApplyEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, on -> AiModelCatalogStore.setAutoApplyEnabled(this@MainActivity, on) }
+        })
+        val families = listOf(
+            AiFamily.GEMINI to R.string.ai_family_gemini,
+            AiFamily.ANTIGRAVITY_APP to R.string.ai_family_agy_app,
+            AiFamily.ANTIGRAVITY_WEB to R.string.ai_family_agy_web,
+        )
+        for ((family, labelRes) in families) addAiFamilyRow(card, family, labelRes)
+        root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+    }
+
+    private fun addAiFamilyRow(card: LinearLayout, family: AiFamily, labelRes: Int) {
+        card.addView(TextView(this).apply {
+            text = getString(labelRes)
+            setTextColor(0xFFB6C2CF.toInt())
+            setPadding(0, dp(14), 0, dp(2))
+        })
+        val catalog = AiModelCatalogStore.catalog(this, family)
+        val saved = AiModelCatalogStore.defaultTarget(this, family)
+        val models = catalog.models.filter { !it.locked }.toMutableList()
+        if (models.none { AiModelParsing.modelMatches(it.displayName, saved.model) }) {
+            models.add(0, AiModelOption(saved.model, saved.model, supportsThinking = true))
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val modelSpinner = Spinner(this)
+        val thinkSpinner = Spinner(this)
+        modelSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, models.map { it.displayName })
+        modelSpinner.contentDescription = getString(labelRes)
+        row.addView(modelSpinner, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(thinkSpinner, LinearLayout.LayoutParams(0, -2, 1f))
+        card.addView(row)
+
+        fun levelsFor(opt: AiModelOption): List<String> =
+            if (!opt.supportsThinking) emptyList() else opt.thinkingLevels.ifEmpty { catalog.thinkingLevels }
+
+        fun bindThinking(opt: AiModelOption, preferred: String?) {
+            val levels = levelsFor(opt)
+            thinkSpinner.visibility = if (levels.isEmpty()) View.INVISIBLE else View.VISIBLE
+            thinkSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, levels)
+            val idx = levels.indexOfFirst { AiModelParsing.thinkingMatches(it, preferred) }.coerceAtLeast(0)
+            if (levels.isNotEmpty()) thinkSpinner.setSelection(idx)
+        }
+
+        fun persist() {
+            val opt = models.getOrNull(modelSpinner.selectedItemPosition) ?: return
+            val level = if (levelsFor(opt).isEmpty()) {
+                saved.thinking
+            } else {
+                thinkSpinner.selectedItem?.toString() ?: saved.thinking
+            }
+            AiModelCatalogStore.setDefaultTarget(this, family, AiSelectionTarget(opt.displayName, level))
+        }
+
+        val startIdx = models.indexOfFirst { AiModelParsing.modelMatches(it.displayName, saved.model) }.coerceAtLeast(0)
+        modelSpinner.setSelection(startIdx)
+        bindThinking(models[startIdx], saved.thinking)
+        var ready = false
+        modelSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (!ready) return
+                bindThinking(models[position], AiModelCatalogStore.defaultTarget(this@MainActivity, family).thinking)
+                persist()
+            }
+        }
+        thinkSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (ready) persist()
+            }
+        }
+        card.post { ready = true }
     }
 
     private fun toggleEdgeTree(enabled: Boolean) {

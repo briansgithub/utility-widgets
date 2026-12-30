@@ -320,6 +320,7 @@ object AiModelParsing {
                 if (Regex("""^\d{1,3}%$""").matches(item)) continue
                 if (lower in thinkingTokens) continue
                 if (item.length > 48) continue
+                if (!isPlausibleAgyModelName(item)) continue
                 if (seen.add(lower)) {
                     val supportsThinking = !lower.startsWith("orchestrator")
                     models.add(AiModelOption(displayName = item, matchKey = item, supportsThinking = supportsThinking))
@@ -381,6 +382,7 @@ object AiModelParsing {
                 }
                 if (lower == "plugins" || lower == "automations" || lower == "remote control" || lower == "projects") continue
                 val parsedName = extractAntigravityWebModelName(item) ?: continue
+                if (!isPlausibleAgyModelName(parsedName)) continue
                 val key = parsedName.lowercase(Locale.ROOT)
                 if (seen.add(key)) {
                     val supportsThinking = !key.startsWith("orchestrator")
@@ -394,6 +396,16 @@ object AiModelParsing {
     }
 
     /** Strips trailing effort badge, "New" tag, and subtitle copy from Antigravity web model row text. */
+    private val agyModelPrefixes = listOf("gemini ", "claude ", "orchestrator", "gpt", "llama", "mistral", "grok", "deepseek", "qwen")
+
+    /** True only for names that look like real model rows (rejects chat titles, banners, buttons). */
+    fun isPlausibleAgyModelName(name: String): Boolean {
+        val lower = name.trim().lowercase(Locale.ROOT)
+        if (lower.isEmpty() || lower.length > 40) return false
+        if (lower.endsWith(".") || lower.contains(" script") || lower.contains("quota")) return false
+        return agyModelPrefixes.any { lower.startsWith(it) }
+    }
+
     fun extractAntigravityWebModelName(rawRow: String): String? {
         var text = rawRow.trim()
         if (text.isEmpty()) return null
@@ -535,7 +547,18 @@ object AiModelCatalogStore {
     fun catalog(context: Context, family: AiFamily): AiCatalog {
         val fallback = AiModelParsing.fallbackCatalog(family)
         val raw = ToolSettings.prefs(context).getString("$KEY_CATALOG_PREFIX${family.key}", null)
-        val cached = AiModelParsing.deserializeCatalog(raw) ?: return fallback
+        val cached = AiModelParsing.deserializeCatalog(raw)?.let { c ->
+            if (family == AiFamily.GEMINI) c else {
+                val clean = c.models.filter { AiModelParsing.isPlausibleAgyModelName(it.displayName) }
+                val sanitized = c.copy(models = if (clean.size >= 2) clean else emptyList())
+                if (sanitized.models.isNotEmpty() && sanitized.models != c.models) {
+                    ToolSettings.prefs(context).edit()
+                        .putString("$KEY_CATALOG_PREFIX${family.key}", AiModelParsing.serializeCatalog(sanitized))
+                        .apply()
+                }
+                sanitized
+            }
+        } ?: return fallback
         val mergedModels = if (cached.models.isEmpty()) {
             fallback.models
         } else {

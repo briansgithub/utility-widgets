@@ -64,6 +64,22 @@ class AiModelCatalogTest {
         assertEquals("Medium", appDesc.thinking)
     }
 
+    @Test fun rejectsNonModelRowsInAntigravityWebSheet() {
+        val entries = listOf(
+            "Model",
+            "Gemini Neon High", "Gemini Carbon Medium", "Orchestrator (Neon)", "Claude Opus 5.5 High",
+            "Tasker Gemini NEON Script", "Model quota reached", "Dismiss",
+            "View Usage",
+        )
+        val (models, _) = AiModelParsing.scrapeAntigravityWebSheet(entries)
+        assertEquals(
+            listOf("Gemini Neon", "Gemini Carbon", "Orchestrator (Neon)", "Claude Opus 5.5"),
+            models!!.map { it.displayName },
+        )
+        assertFalse(AiModelParsing.isPlausibleAgyModelName("Tasker Gemini NEON Script"))
+        assertFalse(AiModelParsing.isPlausibleAgyModelName("Dismiss"))
+    }
+
     @Test fun scrapesGeminiWebMenuAndThinkingLevels() {
         val entries = listOf(
             "Auto Adapts to your needs",
