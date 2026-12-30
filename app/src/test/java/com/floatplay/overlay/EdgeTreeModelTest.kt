@@ -30,6 +30,15 @@ class EdgeTreeModelTest {
             children = emptyList(),
         ),
         EdgeBranchSpec(
+            id = EdgeBranchId.AI_MODEL,
+            label = "AI Model",
+            iconRes = 0,
+            activeCount = 0,
+            directActive = false,
+            directAction = {},
+            children = emptyList(),
+        ),
+        EdgeBranchSpec(
             id = EdgeBranchId.UI_UX,
             label = "UI/UX tools",
             iconRes = 0,
@@ -64,11 +73,12 @@ class EdgeTreeModelTest {
         val rootY = safe.top + (safe.height * 0.74f).toInt()
         val layout = EdgeTreeLayout(0, rootY, EdgeSide.LEFT, safe, sampleBranches(), metrics)
 
-        assertEquals(4, layout.col1Rects.size)
-        // Verify static vertical order: Top = JOURNAL, then UI_UX, HOVER_SPEAK, Bottom = SYSTEM.
+        assertEquals(5, layout.col1Rects.size)
+        // Verify static vertical order: Top = JOURNAL, AI_MODEL, UI_UX, HOVER_SPEAK, Bottom = SYSTEM.
         assertTrue(layout.col1Rects[0].bottom < layout.col1Rects[1].top)
         assertTrue(layout.col1Rects[1].bottom < layout.col1Rects[2].top)
         assertTrue(layout.col1Rects[2].bottom < layout.col1Rects[3].top)
+        assertTrue(layout.col1Rects[3].bottom < layout.col1Rects[4].top)
 
         for (branch in EdgeBranchId.entries) {
             val parent = layout.branchRect(branch)!!
@@ -76,7 +86,7 @@ class EdgeTreeModelTest {
             assertTrue(parent.top >= safe.top && parent.bottom <= safe.bottom)
 
             val leaves = layout.col2RectsFor(branch)
-            if (branch == EdgeBranchId.JOURNAL) {
+            if (branch == EdgeBranchId.JOURNAL || branch == EdgeBranchId.AI_MODEL) {
                 assertTrue(leaves.isEmpty())
                 continue
             }

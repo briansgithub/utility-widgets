@@ -33,6 +33,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     private lateinit var snippetOverlay: MacroOverlay
     private lateinit var speakOverlay: HoverSpeakOverlay
     private lateinit var speakController: HoverSpeakController
+    private lateinit var aiModelController: AiModelController
     private lateinit var playback: MacroPlayback
     private lateinit var batch: MacroBatch
     private lateinit var store: MacroStore
@@ -84,6 +85,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
             spokes = ::speakSpokes,
         )
         speakController = HoverSpeakController(this, handler, speakOverlay, ::activeSpeakRoot)
+        aiModelController = AiModelController(this, handler).also { it.attach() }
         store = MacroStore(this)
         saved = try {
             store.load()
@@ -177,6 +179,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
     // stop pending playback callbacks here so none can add a window afterwards.
     override fun onUnbind(intent: Intent?): Boolean {
         if (::rotationObserver.isInitialized) rotationObserver.unregister()
+        if (::aiModelController.isInitialized) aiModelController.detach()
         if (::overlay.isInitialized) {
             ToolSettings.prefs(this).unregisterOnSharedPreferenceChangeListener(this)
             deactivate()
@@ -186,6 +189,7 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
 
     override fun onDestroy() {
         if (::rotationObserver.isInitialized) rotationObserver.unregister()
+        if (::aiModelController.isInitialized) aiModelController.detach()
         if (::overlay.isInitialized) {
             ToolSettings.prefs(this).unregisterOnSharedPreferenceChangeListener(this)
             deactivate()
@@ -207,11 +211,14 @@ class MacroAccessibilityService : AccessibilityService(), SharedPreferences.OnSh
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || !::overlay.isInitialized) return
+        if (event.packageName?.toString() == packageName) return
+        if (::aiModelController.isInitialized && overlayAllowed()) {
+            aiModelController.onAccessibilityEvent(event)
+        }
         if (!active) {
             sync()
             return
         }
-        if (event.packageName?.toString() == packageName) return
         if (!overlayAllowed()) {
             deactivate()
             return

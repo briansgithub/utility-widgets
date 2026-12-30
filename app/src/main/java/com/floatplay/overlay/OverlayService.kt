@@ -559,7 +559,18 @@ class OverlayService : Service() {
                 directAction = ::launchQuickJournal,
                 children = emptyList(),
             ),
-            // Second static node: UI/UX improvement tools
+            // Sibling node with UI/UX tools: AI Model & Thinking switcher (only runs in Gemini / Antigravity)
+            EdgeBranchSpec(
+                id = EdgeBranchId.AI_MODEL,
+                label = getString(R.string.edge_branch_ai_model),
+                iconRes = R.drawable.ic_ai_model,
+                activeCount = 0,
+                directActive = AiModelBridge.currentSurface() != null,
+                accentColor = 0xFF2B6CB0.toInt(),
+                directAction = { AiModelBridge.openFromEdgeTree(this) },
+                children = emptyList(),
+            ),
+            // UI/UX improvement tools
             EdgeBranchSpec(
                 id = EdgeBranchId.UI_UX,
                 label = getString(R.string.edge_branch_ui_ux),

@@ -16,6 +16,7 @@ enum class EdgeSide(val prefValue: String) {
 /** Static top-to-bottom Level-1 branches of the horizontal edge tree. */
 enum class EdgeBranchId {
     JOURNAL,
+    AI_MODEL,
     UI_UX,
     HOVER_SPEAK,
     SYSTEM,
