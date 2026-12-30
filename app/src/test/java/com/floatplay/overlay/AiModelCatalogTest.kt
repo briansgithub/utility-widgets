@@ -43,6 +43,12 @@ class AiModelCatalogTest {
         assertEquals("Gemini Neon", webExtra.model)
         assertEquals("Extra High", webExtra.thinking)
 
+        val webInProgress = AiModelParsing.parseAntigravityWebTrigger(
+            "Select model, current: Gemini Neon High. Applies to /btw and messages sent after this turn",
+        )!!
+        assertEquals("Gemini Neon", webInProgress.model)
+        assertEquals("High", webInProgress.thinking)
+
         val none = AiModelParsing.parseAntigravityWebTrigger("No Model Selected")!!
         assertNull(none.model)
         assertNull(none.thinking)

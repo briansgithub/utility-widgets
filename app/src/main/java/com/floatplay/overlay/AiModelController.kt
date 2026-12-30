@@ -121,6 +121,9 @@ internal class AiModelController(
     private var pickerOverlay: AiModelPickerOverlay? = null
     private var activeRun: ActiveRun? = null
     private var sessionSurface: AiSurface? = null
+    private var cachedSurface: AiSurface? = null
+    private var cachedPackage: String? = null
+    private var cachedState: AiCurrentState? = null
     private var autoAppliedThisSession = false
     private var lastPassiveScrapeMs = 0L
     private var lastNonAiClearMs = 0L
@@ -135,6 +138,7 @@ internal class AiModelController(
     fun detach() {
         AiModelBridge.detach(this)
         cancelRun(null)
+        clearCachedSurface()
         pickerOverlay?.dismiss()
         pickerOverlay = null
         handler.removeCallbacks(autoApplyRunnable)
@@ -158,6 +162,7 @@ internal class AiModelController(
         if (snapshot == null) {
             // Only clear the session if a real non-AI app owns focus (ignore transient Bard trampoline / IME).
             if (isRealNonAiForeground()) {
+                clearCachedSurface()
                 if (sessionSurface != null) {
                     sessionSurface = null
                     autoAppliedThisSession = false
@@ -169,6 +174,8 @@ internal class AiModelController(
             }
             return
         }
+
+        updateCachedSurface(snapshot)
 
         // Passive auto-capture whenever a picker menu is visible on screen.
         val now = SystemClock.uptimeMillis()
@@ -198,19 +205,74 @@ internal class AiModelController(
         }
     }
 
-    fun detectCurrentSurface(): AiSurface? = captureSnapshot()?.surface
+    fun detectCurrentSurface(): AiSurface? = currentTreeSnapshot()?.surface
 
     fun currentTreeSnapshot(): AiTreeSnapshot? {
-        val snapshot = captureSnapshot() ?: return null
+        val topPkg = topActiveAppPackage()
+        // Fast O(1) path: reuse cached surface & state whenever the same app still owns focus (<1 ms, zero IPC tree walk).
+        val surf = cachedSurface
+        if (surf != null && (topPkg == null || topPkg == cachedPackage || topPkg == service.packageName)) {
+            return AiTreeSnapshot(
+                surface = surf,
+                currentState = cachedState,
+                catalog = AiModelCatalogStore.catalog(service, surf.family),
+                defaultTarget = AiModelCatalogStore.defaultTarget(service, surf.family),
+            )
+        }
+        // Fast negative path: skip full tree walk when foreground app cannot host any of the 5 AI surfaces.
+        if (topPkg != null && !isCandidateAiPackage(topPkg)) {
+            clearCachedSurface()
+            return null
+        }
+        val snapshot = captureSnapshot() ?: run {
+            clearCachedSurface()
+            return null
+        }
+        updateCachedSurface(snapshot)
         passiveScrape(snapshot)
         val surface = snapshot.surface
         return AiTreeSnapshot(
             surface = surface,
-            currentState = readCurrentState(snapshot),
+            currentState = cachedState,
             catalog = AiModelCatalogStore.catalog(service, surface.family),
             defaultTarget = AiModelCatalogStore.defaultTarget(service, surface.family),
         )
     }
+
+    private fun updateCachedSurface(snapshot: WindowSnapshot) {
+        val pkg = snapshot.focusedWindow.root?.packageName?.toString().orEmpty()
+        val state = readCurrentState(snapshot)
+        if (snapshot.surface != cachedSurface || state != null) {
+            cachedState = state
+        }
+        cachedSurface = snapshot.surface
+        if (pkg.isNotEmpty()) cachedPackage = pkg
+    }
+
+    private fun clearCachedSurface() {
+        cachedSurface = null
+        cachedPackage = null
+        cachedState = null
+    }
+
+    private fun topActiveAppPackage(): String? {
+        val allWindows = service.windows ?: return null
+        val focused = allWindows.asSequence()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && (it.isActive || it.isFocused) }
+            .maxByOrNull { it.layer }
+            ?: allWindows.asSequence()
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .maxByOrNull { it.layer }
+            ?: return null
+        return focused.root?.packageName?.toString()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun isCandidateAiPackage(pkg: String): Boolean =
+        pkg == AiSurfaceDetector.PKG_GOOGLE_APP ||
+            pkg == AiSurfaceDetector.PKG_ANTIGRAVITY ||
+            pkg == AiSurfaceDetector.PKG_BARD_STUB ||
+            pkg.startsWith("org.chromium.webapk.") ||
+            AiSurfaceDetector.isBrowserPackage(pkg)
 
     fun scheduleSelectFromEdgeTree(surface: AiSurface, target: AiSelectionTarget) {
         AiModelCatalogStore.setDefaultTarget(service, surface.family, target)
@@ -799,6 +861,14 @@ internal class AiModelController(
         Log.d(TAG, "finishRun: surface=${run.surface} phase=${run.phase} success=$success msg=$message")
         activeRun = null
         handler.removeCallbacks(stepPollRunnable)
+        if (success && run.phase != Phase.REFRESH_WAIT_MENU && run.phase != Phase.REFRESH_WAIT_SUBMENU) {
+            cachedSurface = run.surface
+            cachedState = AiCurrentState(
+                model = run.target.model,
+                thinking = if (run.needThinking) run.target.thinking else null,
+                rawLabel = formatTarget(run.target, run.needThinking),
+            )
+        }
         if (!run.silent && !message.isNullOrBlank()) {
             val toastText = if (success) service.getString(R.string.ai_model_selected, message) else message
             Toast.makeText(service, toastText, Toast.LENGTH_SHORT).show()

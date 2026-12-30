@@ -19,7 +19,6 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -316,19 +315,22 @@ internal class EdgeTreeOverlay(
             metrics = buildMetrics(),
         )
         activeLayout = layout
-        // In sticky mode, pre-open Gemini when in a supported AI surface, otherwise Hover speak.
-        val aiBranchReady = currentBranches.firstOrNull { it.id == EdgeBranchId.AI_MODEL }?.children?.isNotEmpty() == true
+        // In sticky mode, pre-open Gemini (and its active model's thinking column) when in a supported AI surface.
+        val aiBranch = currentBranches.firstOrNull { it.id == EdgeBranchId.AI_MODEL }
+        val aiBranchReady = aiBranch?.children?.isNotEmpty() == true
         activeBranch = if (sticky) {
             if (aiBranchReady) EdgeBranchId.AI_MODEL else EdgeBranchId.HOVER_SPEAK
         } else null
-        activeLeafIndex = -1
+        activeLeafIndex = if (sticky && activeBranch == EdgeBranchId.AI_MODEL && aiBranch != null) {
+            aiBranch.children.indexOfFirst { it.active && it.children.isNotEmpty() }
+        } else -1
         activeGrandchildIndex = -1
         inZone2 = false
         inZone3 = false
 
         val layer = TreeLayer(context).apply {
             setBackgroundColor(if (sticky) 0x2E000000 else 0x3A000000)
-            alpha = 0f
+            alpha = 1f
             setOnClickListener { dismissTree() }
         }
         treeLayer = layer
@@ -342,7 +344,16 @@ internal class EdgeTreeOverlay(
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             setFitInsetsTypes(0)
+        }
+        // Populate synchronously at (0, 0) before addView so Column 1/2/3 render on the very first frame (0 ms).
+        populateColumn1(layer, layout)
+        activeBranch?.let { branchId ->
+            populateColumn2(layer, layout, branchId)
+            if (activeLeafIndex >= 0) {
+                populateColumn3(layer, layout, branchId, activeLeafIndex)
+            }
         }
         try {
             manager.addView(layer, params)
@@ -350,14 +361,35 @@ internal class EdgeTreeOverlay(
             treeLayer = null
             return
         }
-        layer.animate().alpha(1f).setDuration(90).start()
-        layer.post {
-            if (treeLayer === layer) {
-                populateColumn1(layer, layout, animate = true)
-                activeBranch?.let { populateColumn2(layer, layout, it, animate = true) }
-                layer.invalidate()
+        // Safety adjustment only if a split-screen / desktop window ever has a non-zero screen origin.
+        layer.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                v: View,
+                left: Int,
+                top: Int,
+                right: Int,
+                bottom: Int,
+                oldLeft: Int,
+                oldTop: Int,
+                oldRight: Int,
+                oldBottom: Int,
+            ) {
+                v.removeOnLayoutChangeListener(this)
+                if (treeLayer !== layer) return
+                val origin = IntArray(2).also(layer::getLocationOnScreen)
+                if (origin[0] != 0 || origin[1] != 0) {
+                    layer.post {
+                        if (treeLayer !== layer) return@post
+                        populateColumn1(layer, layout)
+                        activeBranch?.let { branchId ->
+                            populateColumn2(layer, layout, branchId)
+                            if (activeLeafIndex >= 0) populateColumn3(layer, layout, branchId, activeLeafIndex)
+                        }
+                        layer.invalidate()
+                    }
+                }
             }
-        }
+        })
     }
 
     private fun trackDrag(rawX: Int, rawY: Int) {
@@ -407,12 +439,12 @@ internal class EdgeTreeOverlay(
         if (activeBranch != prevBranch) {
             layer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             clearColumn3(layer)
-            if (activeBranch != null) populateColumn2(layer, layout, activeBranch!!, animate = true)
+            if (activeBranch != null) populateColumn2(layer, layout, activeBranch!!)
             else clearColumn2(layer)
         } else if (activeLeafIndex != prevLeaf) {
             if (activeLeafIndex >= 0) {
                 layer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                activeBranch?.let { populateColumn3(layer, layout, it, activeLeafIndex, animate = true) }
+                activeBranch?.let { populateColumn3(layer, layout, it, activeLeafIndex) }
             } else {
                 clearColumn3(layer)
             }
@@ -458,11 +490,11 @@ internal class EdgeTreeOverlay(
             metrics = oldLayout.metrics,
         )
         activeLayout = updatedLayout
-        populateColumn1(layer, updatedLayout, animate = false)
+        populateColumn1(layer, updatedLayout)
         activeBranch?.let { branchId ->
-            populateColumn2(layer, updatedLayout, branchId, animate = false)
+            populateColumn2(layer, updatedLayout, branchId)
             if (activeLeafIndex >= 0) {
-                populateColumn3(layer, updatedLayout, branchId, activeLeafIndex, animate = false)
+                populateColumn3(layer, updatedLayout, branchId, activeLeafIndex)
             } else {
                 clearColumn3(layer)
             }
@@ -470,12 +502,13 @@ internal class EdgeTreeOverlay(
         layer.invalidate()
     }
 
-    private fun populateColumn1(layer: TreeLayer, layout: EdgeTreeLayout, animate: Boolean) {
+    private fun layerOrigin(layer: TreeLayer): IntArray =
+        if (layer.isLaidOut) IntArray(2).also(layer::getLocationOnScreen) else intArrayOf(0, 0)
+
+    private fun populateColumn1(layer: TreeLayer, layout: EdgeTreeLayout) {
         col1Views.forEach(layer::removeView)
         col1Views.clear()
-        val origin = IntArray(2).also(layer::getLocationOnScreen)
-        val slideOffset = if (layout.side == EdgeSide.LEFT) -dp(18).toFloat() else dp(18).toFloat()
-        val interp = DecelerateInterpolator(2f)
+        val origin = layerOrigin(layer)
 
         layout.branches.forEachIndexed { idx, branch ->
             val rect = layout.col1Rects[idx]
@@ -487,15 +520,28 @@ internal class EdgeTreeOverlay(
                     branch.directAction.invoke()
                     return@setOnClickListener
                 }
-                if (branch.directAction != null && branch.invokeDirectOnStickyTap) {
-                    branch.directAction.invoke()
+                val invokedDirect = branch.directAction != null && branch.invokeDirectOnStickyTap
+                if (invokedDirect) {
+                    branch.directAction!!.invoke()
                 }
                 activeBranch = branch.id
-                activeLeafIndex = -1
+                activeLeafIndex = if (branch.id == EdgeBranchId.AI_MODEL) {
+                    branch.children.indexOfFirst { it.active && it.children.isNotEmpty() }
+                } else -1
                 activeGrandchildIndex = -1
                 clearColumn3(layer)
                 if (stickyMode) {
-                    refreshStickyState()
+                    if (invokedDirect) {
+                        refreshStickyState()
+                    } else {
+                        val curLayout = activeLayout ?: layout
+                        populateColumn2(layer, curLayout, branch.id)
+                        if (activeLeafIndex >= 0) {
+                            populateColumn3(layer, curLayout, branch.id, activeLeafIndex)
+                        }
+                        refreshStyles()
+                        layer.invalidate()
+                    }
                 }
             }
             val lp = FrameLayout.LayoutParams(rect.width, rect.height).apply {
@@ -504,23 +550,15 @@ internal class EdgeTreeOverlay(
             }
             layer.addView(chip, lp)
             col1Views.add(chip)
-            if (animate) {
-                chip.translationX = slideOffset
-                chip.alpha = 0f
-                chip.animate().translationX(0f).alpha(1f)
-                    .setDuration(95).setStartDelay(idx * 15L).setInterpolator(interp).start()
-            }
         }
         refreshStyles()
     }
 
-    private fun populateColumn2(layer: TreeLayer, layout: EdgeTreeLayout, branchId: EdgeBranchId, animate: Boolean) {
+    private fun populateColumn2(layer: TreeLayer, layout: EdgeTreeLayout, branchId: EdgeBranchId) {
         clearColumn2(layer)
         val branch = layout.branches.firstOrNull { it.id == branchId } ?: return
         val rects = layout.col2RectsFor(branchId)
-        val origin = IntArray(2).also(layer::getLocationOnScreen)
-        val slideOffset = if (layout.side == EdgeSide.LEFT) -dp(16).toFloat() else dp(16).toFloat()
-        val interp = DecelerateInterpolator(2f)
+        val origin = layerOrigin(layer)
 
         branch.children.forEachIndexed { idx, leaf ->
             val rect = rects[idx]
@@ -530,7 +568,7 @@ internal class EdgeTreeOverlay(
                 if (stickyMode && leaf.children.isNotEmpty()) {
                     activeLeafIndex = idx
                     activeGrandchildIndex = -1
-                    populateColumn3(layer, layout, branchId, idx, animate = true)
+                    populateColumn3(layer, layout, branchId, idx)
                     layer.invalidate()
                 } else {
                     if (branchId == EdgeBranchId.AI_MODEL) {
@@ -548,12 +586,6 @@ internal class EdgeTreeOverlay(
             }
             layer.addView(chip, lp)
             col2Views.add(chip)
-            if (animate) {
-                chip.translationX = slideOffset
-                chip.alpha = 0f
-                chip.animate().translationX(0f).alpha(1f)
-                    .setDuration(85).setStartDelay(idx * 10L).setInterpolator(interp).start()
-            }
         }
         refreshStyles()
     }
@@ -569,16 +601,13 @@ internal class EdgeTreeOverlay(
         layout: EdgeTreeLayout,
         branchId: EdgeBranchId,
         leafIndex: Int,
-        animate: Boolean,
     ) {
         clearColumn3(layer)
         val branch = layout.branches.firstOrNull { it.id == branchId } ?: return
         val parentLeaf = branch.children.getOrNull(leafIndex) ?: return
         if (parentLeaf.children.isEmpty()) return
         val rects = layout.col3RectsFor(branchId, leafIndex)
-        val origin = IntArray(2).also(layer::getLocationOnScreen)
-        val slideOffset = if (layout.side == EdgeSide.LEFT) -dp(14).toFloat() else dp(14).toFloat()
-        val interp = DecelerateInterpolator(2f)
+        val origin = layerOrigin(layer)
 
         parentLeaf.children.forEachIndexed { idx, child ->
             val rect = rects[idx]
@@ -594,12 +623,6 @@ internal class EdgeTreeOverlay(
             }
             layer.addView(chip, lp)
             col3Views.add(chip)
-            if (animate) {
-                chip.translationX = slideOffset
-                chip.alpha = 0f
-                chip.animate().translationX(0f).alpha(1f)
-                    .setDuration(80).setStartDelay(idx * 10L).setInterpolator(interp).start()
-            }
         }
         refreshStyles()
     }

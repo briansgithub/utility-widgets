@@ -141,6 +141,9 @@ object AiModelParsing {
         val prefix = "Select model, current:"
         if (!text.startsWith(prefix, ignoreCase = true)) return null
         val body = text.substring(prefix.length).trim()
+            .substringBefore(". ")
+            .trimEnd('.')
+            .trim()
         if (body.isEmpty()) return AiCurrentState(null, null, text)
         return splitModelAndTrailingEffort(body, text)
     }

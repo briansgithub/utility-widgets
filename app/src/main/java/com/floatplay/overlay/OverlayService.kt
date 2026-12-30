@@ -632,7 +632,9 @@ class OverlayService : Service() {
                 activeCount = 0,
                 directActive = false,
                 accentColor = 0xFF2B6CB0.toInt(),
-                directAction = { AiModelBridge.openFromEdgeTree(this) },
+                directAction = {
+                    Toast.makeText(this, R.string.ai_model_unsupported_app, Toast.LENGTH_SHORT).show()
+                },
                 children = emptyList(),
             )
         }
@@ -686,7 +688,7 @@ class OverlayService : Service() {
             activeCount = 0,
             directActive = true,
             accentColor = 0xFF2B6CB0.toInt(),
-            directAction = { AiModelBridge.openFromEdgeTree(this) },
+            directAction = null,
             invokeDirectOnStickyTap = false,
             children = modelLeaves,
         )
