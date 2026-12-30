@@ -536,8 +536,20 @@ object AiModelCatalogStore {
         val fallback = AiModelParsing.fallbackCatalog(family)
         val raw = ToolSettings.prefs(context).getString("$KEY_CATALOG_PREFIX${family.key}", null)
         val cached = AiModelParsing.deserializeCatalog(raw) ?: return fallback
+        val mergedModels = if (cached.models.isEmpty()) {
+            fallback.models
+        } else {
+            cached.models.map { opt ->
+                if (opt.supportsThinking && opt.thinkingLevels.isEmpty()) {
+                    val fb = fallback.models.firstOrNull { AiModelParsing.modelMatches(it.displayName, opt.displayName) }
+                    if (fb != null && fb.thinkingLevels.isNotEmpty()) opt.copy(thinkingLevels = fb.thinkingLevels) else opt
+                } else {
+                    opt
+                }
+            }
+        }
         return AiCatalog(
-            models = cached.models.ifEmpty { fallback.models },
+            models = mergedModels,
             thinkingLevels = cached.thinkingLevels.ifEmpty { fallback.thinkingLevels },
             discoveredAtMs = cached.discoveredAtMs,
         )

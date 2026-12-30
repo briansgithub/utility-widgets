@@ -103,6 +103,8 @@ object AiSurfaceDetector {
                 if (host == HOST_GEMINI) return AiSurface.GEMINI_WEB
                 if (host == HOST_ANTIGRAVITY) return AiSurface.ANTIGRAVITY_WEB
             }
+            // If an explicit non-matching host is visible in the address bar, refuse to match.
+            if (hosts.isNotEmpty()) return null
 
             // Fallback host scan in case an unfamiliar browser uses a non-standard address bar id.
             if (info.hasUrlBar) {
@@ -113,26 +115,24 @@ object AiSurfaceDetector {
                 }
             }
 
-            // Standalone PWA (no URL bar): Antigravity WebAPK runs inside com.android.chrome WebappActivity.
-            if (!info.hasUrlBar) {
-                val titleLower = info.windowTitle.lowercase(Locale.ROOT)
-                val hasAgyDom = "antigravity.agentSidePanelInputBox" in info.viewIds ||
-                    info.labels.any {
-                        it.startsWith("Select model, current:", ignoreCase = true) ||
-                            it.equals("No Model Selected", ignoreCase = true)
-                    }
-                val hasAgyTitle = titleLower == "antigravity" || titleLower.startsWith("antigravity ")
-                if (hasAgyTitle || hasAgyDom) {
-                    return AiSurface.ANTIGRAVITY_PWA
+            // No visible URL host (standalone PWA, or Chrome scrolled / keyboard hiding url_bar).
+            val titleLower = info.windowTitle.lowercase(Locale.ROOT)
+            val hasAgyDom = "antigravity.agentSidePanelInputBox" in info.viewIds ||
+                info.labels.any {
+                    it.startsWith("Select model, current:", ignoreCase = true) ||
+                        it.equals("No Model Selected", ignoreCase = true)
                 }
+            val hasAgyTitle = !info.hasUrlBar && (titleLower == "antigravity" || titleLower.startsWith("antigravity "))
+            if (hasAgyTitle || hasAgyDom) {
+                return if (info.hasUrlBar) AiSurface.ANTIGRAVITY_WEB else AiSurface.ANTIGRAVITY_PWA
+            }
 
-                // Standalone Gemini PWA (if installed as a WebAPK).
-                val hasGeminiDom = info.labels.any {
-                    it.startsWith("Open mode picker, currently", ignoreCase = true)
-                }
-                if (hasGeminiDom) {
-                    return AiSurface.GEMINI_WEB
-                }
+            val hasGeminiDom = info.labels.any {
+                it.startsWith("Open mode picker, currently", ignoreCase = true) ||
+                    it.equals("Open mode picker", ignoreCase = true)
+            }
+            if (hasGeminiDom) {
+                return AiSurface.GEMINI_WEB
             }
         }
 

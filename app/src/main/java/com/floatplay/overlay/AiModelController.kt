@@ -208,22 +208,80 @@ internal class AiModelController(
     fun detectCurrentSurface(): AiSurface? = currentTreeSnapshot()?.surface
 
     fun currentTreeSnapshot(): AiTreeSnapshot? {
-        val topPkg = topActiveAppPackage()
-        // Fast O(1) path: reuse cached surface & state whenever the same app still owns focus (<1 ms, zero IPC tree walk).
-        val surf = cachedSurface
-        if (surf != null && (topPkg == null || topPkg == cachedPackage || topPkg == service.packageName)) {
-            return AiTreeSnapshot(
-                surface = surf,
-                currentState = cachedState,
-                catalog = AiModelCatalogStore.catalog(service, surf.family),
-                defaultTarget = AiModelCatalogStore.defaultTarget(service, surf.family),
-            )
-        }
-        // Fast negative path: skip full tree walk when foreground app cannot host any of the 5 AI surfaces.
-        if (topPkg != null && !isCandidateAiPackage(topPkg)) {
+        val focused = topActiveAppWindow()
+        val focusedRoot = focused?.root
+        val topPkg = focusedRoot?.packageName?.toString()?.takeIf { it.isNotEmpty() }
+
+        // 1. Fast negative path (<1 ms): non-AI app cannot host any of the 5 interfaces.
+        if (topPkg != null && topPkg != service.packageName && !isCandidateAiPackage(topPkg)) {
             clearCachedSurface()
             return null
         }
+
+        // 2. Browsers can host multiple tabs (gemini.google.com, antigravity.google.com, or unrelated sites)
+        //    under the same package name: verify the live URL bar in O(1) (<2 ms) before trusting cache.
+        if (topPkg != null && AiSurfaceDetector.isBrowserPackage(topPkg) && focusedRoot != null) {
+            val urlHost = findBrowserHostFast(focusedRoot, topPkg)
+            if (urlHost != null) {
+                val expectedSurface = when (urlHost) {
+                    AiSurfaceDetector.HOST_GEMINI -> AiSurface.GEMINI_WEB
+                    AiSurfaceDetector.HOST_ANTIGRAVITY -> AiSurface.ANTIGRAVITY_WEB
+                    else -> {
+                        clearCachedSurface()
+                        return null
+                    }
+                }
+                if (cachedSurface == expectedSurface) {
+                    return AiTreeSnapshot(
+                        surface = expectedSurface,
+                        currentState = cachedState,
+                        catalog = AiModelCatalogStore.catalog(service, expectedSurface.family),
+                        defaultTarget = AiModelCatalogStore.defaultTarget(service, expectedSurface.family),
+                    )
+                }
+                // Tab switched to a different AI host: clear stale cache and capture fresh state below.
+                clearCachedSurface()
+            } else {
+                // No visible URL bar (PWA or keyboard-hidden Chrome toolbar): check title before trusting cache.
+                val titleLower = focused.title?.toString().orEmpty().lowercase(Locale.ROOT)
+                val cachedIsAgy = cachedSurface == AiSurface.ANTIGRAVITY_WEB || cachedSurface == AiSurface.ANTIGRAVITY_PWA
+                val mismatch = (cachedIsAgy && titleLower.contains("gemini") && !titleLower.contains("antigravity")) ||
+                    (cachedSurface == AiSurface.GEMINI_WEB && titleLower.contains("antigravity") && !titleLower.contains("gemini"))
+                if (mismatch) {
+                    clearCachedSurface()
+                } else {
+                    val surf = cachedSurface
+                    if (surf != null && topPkg == cachedPackage) {
+                        return AiTreeSnapshot(
+                            surface = surf,
+                            currentState = cachedState,
+                            catalog = AiModelCatalogStore.catalog(service, surf.family),
+                            defaultTarget = AiModelCatalogStore.defaultTarget(service, surf.family),
+                        )
+                    }
+                }
+            }
+        } else {
+            // 3. Google App hosts both Gemini and Google Search/Discover: ensure window title matches Gemini.
+            val title = focused?.title?.toString().orEmpty()
+            val googleNonGemini = topPkg == AiSurfaceDetector.PKG_GOOGLE_APP &&
+                title.isNotEmpty() && !title.equals("Gemini", ignoreCase = true)
+            if (googleNonGemini) {
+                clearCachedSurface()
+            } else {
+                val surf = cachedSurface
+                if (surf != null && (topPkg == null || topPkg == cachedPackage || topPkg == service.packageName)) {
+                    return AiTreeSnapshot(
+                        surface = surf,
+                        currentState = cachedState,
+                        catalog = AiModelCatalogStore.catalog(service, surf.family),
+                        defaultTarget = AiModelCatalogStore.defaultTarget(service, surf.family),
+                    )
+                }
+            }
+        }
+
+        // 4. Cold cache or tab switch: capture snapshot once and cache it.
         val snapshot = captureSnapshot() ?: run {
             clearCachedSurface()
             return null
@@ -255,16 +313,38 @@ internal class AiModelController(
         cachedState = null
     }
 
-    private fun topActiveAppPackage(): String? {
+    private fun topActiveAppWindow(): AccessibilityWindowInfo? {
         val allWindows = service.windows ?: return null
-        val focused = allWindows.asSequence()
+        return allWindows.asSequence()
             .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && (it.isActive || it.isFocused) }
             .maxByOrNull { it.layer }
             ?: allWindows.asSequence()
                 .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
                 .maxByOrNull { it.layer }
-            ?: return null
-        return focused.root?.packageName?.toString()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun findBrowserHostFast(root: AccessibilityNodeInfo, pkg: String): String? {
+        val candidateIds = listOf(
+            "$pkg:id/url_bar",
+            "$pkg:id/mozac_browser_toolbar_url_view",
+            "$pkg:id/location_bar_edit_text",
+            "$pkg:id/url_field",
+            "$pkg:id/ADDRESSBAR_URL_BOX",
+        )
+        for (viewId in candidateIds) {
+            val nodes = try {
+                root.findAccessibilityNodeInfosByViewId(viewId)
+            } catch (_: RuntimeException) {
+                null
+            }
+            if (nodes.isNullOrEmpty()) continue
+            for (node in nodes) {
+                val text = node.text?.toString()?.trim().orEmpty()
+                val host = AiModelParsing.extractBrowserHost(text)
+                if (host != null) return host
+            }
+        }
+        return null
     }
 
     private fun isCandidateAiPackage(pkg: String): Boolean =
@@ -363,19 +443,21 @@ internal class AiModelController(
     ) {
         cancelRun(null)
         val snapshot = captureSnapshot()
-        if (snapshot == null || snapshot.surface != surface) {
+        if (snapshot == null || snapshot.surface.family != surface.family) {
             if (!silent) Toast.makeText(service, R.string.ai_model_unsupported_app, Toast.LENGTH_SHORT).show()
             onDone?.invoke(false, "Target interface not active")
             return
         }
+        val activeSurface = snapshot.surface
+        updateCachedSurface(snapshot)
 
         val current = readCurrentState(snapshot)
-        val catalog = AiModelCatalogStore.catalog(service, surface.family)
+        val catalog = AiModelCatalogStore.catalog(service, activeSurface.family)
         val opt = catalog.models.firstOrNull { AiModelParsing.modelMatches(it.displayName, target.model) }
         val needThinking = opt?.supportsThinking != false && !target.model.equals("Auto", ignoreCase = true) &&
             !target.model.startsWith("Orchestrator", ignoreCase = true)
 
-        if (alreadyMatches(surface, current, target, needThinking)) {
+        if (alreadyMatches(activeSurface, current, target, needThinking)) {
             if (!silent) {
                 Toast.makeText(
                     service,
@@ -395,7 +477,7 @@ internal class AiModelController(
         }
 
         val now = SystemClock.uptimeMillis()
-        val initialPhase = when (surface) {
+        val initialPhase = when (activeSurface) {
             AiSurface.GEMINI_APP, AiSurface.GEMINI_WEB -> {
                 if (AiModelParsing.modelMatches(current?.model, target.model) && needThinking) {
                     Phase.GEMINI_WAIT_THINK_MENU
@@ -413,9 +495,9 @@ internal class AiModelController(
             AiSurface.ANTIGRAVITY_WEB, AiSurface.ANTIGRAVITY_PWA -> Phase.AGY_WEB_WAIT_MODEL_SHEET
         }
 
-        Log.d(TAG, "startSelection: surface=$surface target=${target.model}/${target.thinking} current=${current?.model}/${current?.thinking} initial=$initialPhase")
+        Log.d(TAG, "startSelection: surface=$activeSurface target=${target.model}/${target.thinking} current=${current?.model}/${current?.thinking} initial=$initialPhase")
         activeRun = ActiveRun(
-            surface = surface,
+            surface = activeSurface,
             target = target,
             silent = silent,
             phase = initialPhase,
@@ -528,6 +610,20 @@ internal class AiModelController(
     private fun stepGeminiWaitAfterModel(run: ActiveRun, snapshot: WindowSnapshot, now: Long) {
         val menuStillOpen = isGeminiMenuOpen(snapshot)
         if (menuStillOpen) {
+            // If Gemini Web kept the menu open after selecting the model and Thinking level is visible, proceed directly.
+            if (now - run.phaseEnteredAtMs > 320L) {
+                val menuNodes = geminiMenuNodes(snapshot)
+                val targetSelected = menuNodes.any {
+                    val l = it.bestLabel.lowercase(Locale.ROOT)
+                    l.startsWith("selected ") && l.contains(run.target.model.lowercase(Locale.ROOT))
+                }
+                val hasThinkingRow = menuNodes.any { it.bestLabel.startsWith("Thinking level", ignoreCase = true) }
+                if (targetSelected && hasThinkingRow) {
+                    advance(run, Phase.GEMINI_WAIT_THINK_MENU, now)
+                    stepGeminiThinkMenu(run, snapshot, now)
+                    return
+                }
+            }
             handler.postDelayed(stepPollRunnable, 70L)
             return
         }
@@ -558,7 +654,7 @@ internal class AiModelController(
             return
         }
         val thinkingRow = menuNodes.firstOrNull {
-            it.bestLabel.equals("Thinking level", ignoreCase = true) ||
+            it.bestLabel.startsWith("Thinking level", ignoreCase = true) ||
                 it.text.startsWith("Thinking level", ignoreCase = true)
         }
         if (thinkingRow != null) {
@@ -1002,12 +1098,20 @@ internal class AiModelController(
     private fun geminiMenuNodes(snapshot: WindowSnapshot): List<FlatNode> {
         return when (snapshot.surface) {
             AiSurface.GEMINI_APP -> snapshot.popupNodes
-            AiSurface.GEMINI_WEB -> snapshot.mainNodes.filter { node ->
-                val l = node.bestLabel.lowercase(Locale.ROOT)
-                l.startsWith("auto") || l.contains("everyday help") || l.contains("deeper analysis") ||
-                    l.contains("code & complex work") || l.startsWith("thinking level") ||
-                    l.startsWith("low ") || l == "low" || l.startsWith("medium ") || l == "medium" ||
-                    l.startsWith("high ") || l == "high" || l.startsWith("selected ")
+            AiSurface.GEMINI_WEB -> {
+                val knownModels = AiModelCatalogStore.catalog(service, AiFamily.GEMINI).models
+                    .map { it.displayName.lowercase(Locale.ROOT) }
+                    .toSet()
+                snapshot.allNodes.filter { node ->
+                    val l = node.bestLabel.lowercase(Locale.ROOT)
+                    l.startsWith("auto") || l.contains("adapts to your needs") ||
+                        l.contains("everyday help") || l.contains("deeper analysis") ||
+                        l.contains("code & complex work") || l.startsWith("thinking level") ||
+                        l.startsWith("low ") || l == "low" || l.startsWith("medium ") || l == "medium" ||
+                        l.startsWith("high ") || l == "high" || l.startsWith("selected ") ||
+                        l.contains("fast and efficient") || l.contains("balanced depth") || l.contains("extra thorough") ||
+                        l in knownModels
+                }
             }
             else -> emptyList()
         }
@@ -1106,7 +1210,12 @@ internal class AiModelController(
                 }
             }
             val lbl = node.bestLabel
-            if (lbl.isNotEmpty() && labels.size < 120) labels.add(lbl)
+            if (lbl.isNotEmpty()) {
+                val isKeyMarker = lbl.startsWith("Open mode picker", ignoreCase = true) ||
+                    lbl.startsWith("Select model, current:", ignoreCase = true) ||
+                    lbl.equals("No Model Selected", ignoreCase = true)
+                if (labels.size < 120 || isKeyMarker) labels.add(lbl)
+            }
         }
 
         // If a modal bottom sheet owns focus above the main browser window, also check underlying same-pkg windows for URL bar.

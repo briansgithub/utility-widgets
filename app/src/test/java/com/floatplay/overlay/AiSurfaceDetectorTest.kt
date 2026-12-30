@@ -49,6 +49,16 @@ class AiSurfaceDetectorTest {
                 ),
             )
         }
+        assertEquals(
+            AiSurface.GEMINI_WEB,
+            AiSurfaceDetector.detect(
+                SurfaceWindowInfo(
+                    packageName = "com.android.chrome",
+                    labels = listOf("Open mode picker, currently Neon High"),
+                    hasUrlBar = true,
+                ),
+            ),
+        )
     }
 
     @Test fun detectsAntigravityNativeApp() {
