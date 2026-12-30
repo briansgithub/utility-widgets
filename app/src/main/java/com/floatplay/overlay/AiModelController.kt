@@ -125,6 +125,8 @@ internal class AiModelController(
     private var cachedPackage: String? = null
     private var cachedState: AiCurrentState? = null
     private var autoAppliedThisSession = false
+    private var autoApplyUnreadTries = 0
+    private var lastMismatchLabel: String? = null
     private var lastPassiveScrapeMs = 0L
     private var lastNonAiClearMs = 0L
 
@@ -190,6 +192,8 @@ internal class AiModelController(
             pickerOverlay = null
             sessionSurface = surface
             autoAppliedThisSession = false
+            autoApplyUnreadTries = 0
+            lastMismatchLabel = null
             handler.removeCallbacks(autoApplyRunnable)
             if (AiModelCatalogStore.autoApplyEnabled(service)) {
                 handler.postDelayed(autoApplyRunnable, AUTO_APPLY_DEBOUNCE_MS)
@@ -427,11 +431,41 @@ internal class AiModelController(
         ) {
             return
         }
-        autoAppliedThisSession = true
-        if (alreadyMatches(surface, current, target)) {
-            Log.d(TAG, "Auto-apply skipped: $surface already at ${target.model}/${target.thinking}")
+        val catalog = AiModelCatalogStore.catalog(service, surface.family)
+        val opt = catalog.models.firstOrNull { AiModelParsing.modelMatches(it.displayName, target.model) }
+        val needThinking = opt?.supportsThinking != false && !target.model.equals("Auto", ignoreCase = true) &&
+            !target.model.startsWith("Orchestrator", ignoreCase = true)
+
+        // Never change anything unless the CURRENT model/thinking was actually read and is confirmed different.
+        if (current?.model == null || (needThinking && current.thinking == null)) {
+            if (autoApplyUnreadTries++ < AUTO_APPLY_MAX_UNREAD_TRIES) {
+                handler.removeCallbacks(autoApplyRunnable)
+                handler.postDelayed(autoApplyRunnable, AUTO_APPLY_RECHECK_MS)
+            } else {
+                Log.d(TAG, "Auto-apply skipped: could not read current model on $surface")
+                autoApplyUnreadTries = 0
+                autoAppliedThisSession = true
+            }
             return
         }
+        if (alreadyMatches(surface, current, target, needThinking)) {
+            Log.d(TAG, "Auto-apply skipped: $surface already at ${target.model}/${target.thinking}")
+            autoApplyUnreadTries = 0
+            autoAppliedThisSession = true
+            lastMismatchLabel = null
+            return
+        }
+        // Debounce transitional header text: require the same differing label on two consecutive reads.
+        val label = current.rawLabel
+        if (label != lastMismatchLabel) {
+            lastMismatchLabel = label
+            handler.removeCallbacks(autoApplyRunnable)
+            handler.postDelayed(autoApplyRunnable, AUTO_APPLY_RECHECK_MS)
+            return
+        }
+        lastMismatchLabel = null
+        autoApplyUnreadTries = 0
+        autoAppliedThisSession = true
         startSelection(surface, target, silent = true)
     }
 
@@ -1329,5 +1363,7 @@ internal class AiModelController(
         private const val MAX_NODES = 1_200
         private const val PHASE_TIMEOUT_MS = 2_800L
         private const val AUTO_APPLY_DEBOUNCE_MS = 220L
+        private const val AUTO_APPLY_RECHECK_MS = 260L
+        private const val AUTO_APPLY_MAX_UNREAD_TRIES = 12
     }
 }
