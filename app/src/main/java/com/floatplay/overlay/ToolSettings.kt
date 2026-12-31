@@ -72,7 +72,17 @@ object ToolSettings {
         else -> DEFAULT_COLOR
     }
 
-    fun prefs(context: Context) = context.getSharedPreferences(OverlayService.PREFS, Context.MODE_PRIVATE)
+    @Volatile private var cachedPrefs: android.content.SharedPreferences? = null
+
+    fun prefs(context: Context): android.content.SharedPreferences {
+        cachedPrefs?.let { return it }
+        synchronized(this) {
+            cachedPrefs?.let { return it }
+            return context.applicationContext
+                .getSharedPreferences(OverlayService.PREFS, Context.MODE_PRIVATE)
+                .also { cachedPrefs = it }
+        }
+    }
 
     const val KEY_SPEAK_MODE = "speak_mode"
     const val KEY_SPEAK_ENGINE = "speak_engine"

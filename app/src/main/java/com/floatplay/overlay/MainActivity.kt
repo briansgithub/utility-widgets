@@ -3,22 +3,36 @@ package com.floatplay.overlay
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.database.ContentObserver
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.widget.*
-import android.content.Intent
-import android.os.Bundle
+import android.os.StrictMode
 import android.provider.Settings
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : Activity() {
     private lateinit var playSwitch: Switch
@@ -32,11 +46,16 @@ class MainActivity : Activity() {
     private lateinit var masterSwitch: Switch
     private lateinit var edgeTreeSwitch: Switch
     private lateinit var selectToSpeakButton: Button
+    private var snapshot: SettingsSnapshot? = null
+    private var screenReady = false
+    private var started = false
+    private var listeningForPrefs = false
     private var activeToast: Toast? = null
     private var observingSelectToSpeak = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val selectToSpeakObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
-            if (::selectToSpeakButton.isInitialized) refreshSelectToSpeakButton()
+            if (::selectToSpeakButton.isInitialized) refreshSelectToSpeakFromStore()
         }
     }
     // Tools can also be switched from the floating tools wheel while this screen is open.
@@ -51,71 +70,82 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        buildScreen()
+        enableDebugStrictMode()
+        showLoading()
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { SettingsSnapshot.load(this@MainActivity) }
+            snapshot = loaded
+            buildScreen(loaded)
+            screenReady = true
+            listenForPreferenceChanges()
+            refreshControls()
+            deferOverlayStart()
+        }
     }
 
     override fun onStart() {
         super.onStart()
-        ToolSettings.prefs(this).registerOnSharedPreferenceChangeListener(preferenceListener)
+        started = true
+        listenForPreferenceChanges()
         registerSelectToSpeakObserver()
     }
 
     override fun onStop() {
+        started = false
         unregisterSelectToSpeakObserver()
-        ToolSettings.prefs(this).unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        if (listeningForPrefs) {
+            ToolSettings.prefs(this).unregisterOnSharedPreferenceChangeListener(preferenceListener)
+            listeningForPrefs = false
+        }
         super.onStop()
+    }
+
+    private fun listenForPreferenceChanges() {
+        if (!started || !screenReady || listeningForPrefs) return
+        ToolSettings.prefs(this).registerOnSharedPreferenceChangeListener(preferenceListener)
+        listeningForPrefs = true
     }
 
     override fun onResume() {
         super.onResume()
-        if (::playSwitch.isInitialized) {
+        if (!screenReady) return
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { SettingsSnapshot.load(this@MainActivity) }
+            snapshot = loaded
             refreshControls()
-            if (overlayAllowed() && OverlayService.shouldRun(this)) OverlayService.start(this)
+            deferOverlayStart()
         }
     }
 
-    private fun buildScreen() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(8), dp(24), dp(24))
-            setBackgroundColor(0xFF10151C.toInt())
-        }
-        selectToSpeakButton = Button(this).apply {
-            isAllCaps = false
-            textSize = 16f
-            minHeight = dp(48)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            contentDescription = getString(R.string.select_to_speak_button_description)
-            setOnClickListener { toggleSelectToSpeak() }
-        }
-        root.addView(selectToSpeakButton, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
-        root.addView(TextView(this).apply {
-            text = getString(R.string.widget_screen_description)
-            textSize = 15f
-            setTextColor(0xFFB6C2CF.toInt())
-            setPadding(0, 0, 0, dp(24))
-        })
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
 
-        edgeTreeSwitch = addEdgeTreeCard(root)
-        addAiModelCard(root)
-        masterSwitch = addWidgetRow(root, R.string.master_widget_title, R.string.master_widget_description)
-        playSwitch = addWidgetRow(root, R.string.play_widget_title, R.string.play_widget_description)
-        rotateSwitch = addWidgetRow(root, R.string.rotate_widget_title, R.string.rotate_widget_description)
-        brightnessSwitch = addWidgetRow(root, R.string.brightness_widget_title, R.string.brightness_widget_description)
-        tabsSwitch = addWidgetRow(root, R.string.tabs_widget_title, R.string.tabs_widget_description)
-        photosSwitch = addWidgetRow(root, R.string.photos_widget_title, R.string.photos_widget_description)
-        macrosSwitch = addWidgetRow(root, R.string.macros_widget_title, R.string.macros_widget_description)
-        snippetsSwitch = addWidgetRow(root, R.string.snippets_widget_title, R.string.snippets_widget_description)
-        speakSwitch = addWidgetRow(root, R.string.speak_widget_title, R.string.speak_widget_description)
-        root.addView(Button(this).apply {
-            text = getString(R.string.add_home_widget)
-            setOnClickListener {
-                val manager = getSystemService(AppWidgetManager::class.java)
-                if (manager.isRequestPinAppWidgetSupported) {
-                    manager.requestPinAppWidget(ComponentName(this@MainActivity, ToolsWidget::class.java), null, null)
-                } else Toast.makeText(this@MainActivity, R.string.add_widget_manually, Toast.LENGTH_LONG).show()
-            }
+    private fun enableDebugStrictMode() {
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        StrictMode.setThreadPolicy(
+            StrictMode.ThreadPolicy.Builder()
+                .detectDiskReads()
+                .detectDiskWrites()
+                .detectNetwork()
+                .penaltyLog()
+                .build(),
+        )
+    }
+
+    private fun showLoading() {
+        val screen = screenShell()
+        screen.addView(TextView(this).apply {
+            text = getString(R.string.settings_loading)
+            textSize = 16f
+            setTextColor(0xFFB6C2CF.toInt())
+            setPadding(dp(24), dp(24), dp(24), dp(24))
         })
+        setContentView(screen)
+    }
+
+    private fun screenShell(): LinearLayout {
         val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF10151C.toInt())
@@ -140,24 +170,64 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(this@MainActivity, PermissionsActivity::class.java)) }
         })
         screen.addView(header)
+        return screen
+    }
+
+    private fun buildScreen(loaded: SettingsSnapshot) {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(24))
+            setBackgroundColor(0xFF10151C.toInt())
+        }
+        selectToSpeakButton = Button(this).apply {
+            isAllCaps = false
+            textSize = 16f
+            minHeight = dp(48)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            contentDescription = getString(R.string.select_to_speak_button_description)
+            setOnClickListener { toggleSelectToSpeak() }
+        }
+        root.addView(selectToSpeakButton, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+        root.addView(TextView(this).apply {
+            text = getString(R.string.widget_screen_description)
+            textSize = 15f
+            setTextColor(0xFFB6C2CF.toInt())
+            setPadding(0, 0, 0, dp(24))
+        })
+
+        edgeTreeSwitch = addEdgeTreeCard(root, loaded)
+        addAiModelCard(root, loaded)
+        masterSwitch = addWidgetRow(root, R.string.master_widget_title, R.string.master_widget_description)
+        playSwitch = addWidgetRow(root, R.string.play_widget_title, R.string.play_widget_description)
+        rotateSwitch = addWidgetRow(root, R.string.rotate_widget_title, R.string.rotate_widget_description)
+        brightnessSwitch = addWidgetRow(root, R.string.brightness_widget_title, R.string.brightness_widget_description)
+        tabsSwitch = addWidgetRow(root, R.string.tabs_widget_title, R.string.tabs_widget_description)
+        photosSwitch = addWidgetRow(root, R.string.photos_widget_title, R.string.photos_widget_description)
+        macrosSwitch = addWidgetRow(root, R.string.macros_widget_title, R.string.macros_widget_description)
+        snippetsSwitch = addWidgetRow(root, R.string.snippets_widget_title, R.string.snippets_widget_description)
+        speakSwitch = addWidgetRow(root, R.string.speak_widget_title, R.string.speak_widget_description)
+        root.addView(Button(this).apply {
+            text = getString(R.string.add_home_widget)
+            setOnClickListener {
+                val manager = getSystemService(AppWidgetManager::class.java)
+                if (manager.isRequestPinAppWidgetSupported) {
+                    manager.requestPinAppWidget(ComponentName(this@MainActivity, ToolsWidget::class.java), null, null)
+                } else Toast.makeText(this@MainActivity, R.string.add_widget_manually, Toast.LENGTH_LONG).show()
+            }
+        })
+        val screen = screenShell()
         screen.addView(ScrollView(this).apply { addView(root) }, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(screen)
-        refreshControls()
+        paintSelectToSpeak(loaded.selectToSpeakActive)
     }
 
     private fun addWidgetRow(root: LinearLayout, title: Int, description: Int): Switch {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            setBackgroundColor(0xFF202B35.toInt())
-        }
-        val label = TextView(this).apply {
+        val card = settingsCard()
+        card.addView(TextView(this).apply {
             text = getString(title)
             textSize = 18f
             setTextColor(0xFFF2F5FA.toInt())
-        }
-        card.addView(label)
+        })
         card.addView(TextView(this).apply {
             text = getString(description)
             textSize = 14f
@@ -166,26 +236,51 @@ class MainActivity : Activity() {
         })
         val toggle = Switch(this).apply { text = getString(R.string.widget_enabled) }
         card.addView(toggle)
-        val tool = when (title) {
-            R.string.play_widget_title -> OverlayService.WIDGET_PLAY
-            R.string.rotate_widget_title -> OverlayService.WIDGET_ROTATE
-            R.string.brightness_widget_title -> OverlayService.WIDGET_BRIGHTNESS
-            R.string.photos_widget_title -> OverlayService.WIDGET_PHOTOS
-            R.string.macros_widget_title -> OverlayService.WIDGET_MACROS
-            R.string.snippets_widget_title -> OverlayService.WIDGET_SNIPPETS
-            R.string.speak_widget_title -> OverlayService.WIDGET_SPEAK
-            R.string.master_widget_title -> OverlayService.WIDGET_MASTER
-            else -> OverlayService.WIDGET_TABS
-        }
+        val tool = toolForTitle(title)
         if (tool == OverlayService.WIDGET_SNIPPETS) {
             card.addView(Button(this).apply {
                 setText(R.string.snippets_manage)
                 setOnClickListener { startActivity(Intent(this@MainActivity, SnippetsActivity::class.java)) }
             })
         }
-        addSettings(card, tool)
+        addExpandableSettings(card) { details -> addSettings(details, tool) }
         root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         return toggle
+    }
+
+    private fun toolForTitle(title: Int) = when (title) {
+        R.string.play_widget_title -> OverlayService.WIDGET_PLAY
+        R.string.rotate_widget_title -> OverlayService.WIDGET_ROTATE
+        R.string.brightness_widget_title -> OverlayService.WIDGET_BRIGHTNESS
+        R.string.photos_widget_title -> OverlayService.WIDGET_PHOTOS
+        R.string.macros_widget_title -> OverlayService.WIDGET_MACROS
+        R.string.snippets_widget_title -> OverlayService.WIDGET_SNIPPETS
+        R.string.speak_widget_title -> OverlayService.WIDGET_SPEAK
+        R.string.master_widget_title -> OverlayService.WIDGET_MASTER
+        else -> OverlayService.WIDGET_TABS
+    }
+
+    private fun addExpandableSettings(card: LinearLayout, fill: (LinearLayout) -> Unit) {
+        val details = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val expand = Button(this).apply {
+            isAllCaps = false
+            text = getString(R.string.settings_show)
+        }
+        var filled = false
+        expand.setOnClickListener {
+            if (!filled) {
+                fill(details)
+                filled = true
+            }
+            val opening = details.visibility != View.VISIBLE
+            details.visibility = if (opening) View.VISIBLE else View.GONE
+            expand.text = getString(if (opening) R.string.settings_hide else R.string.settings_show)
+        }
+        card.addView(expand)
+        card.addView(details)
     }
 
     private fun addSettings(card: LinearLayout, tool: String) {
@@ -238,7 +333,7 @@ class MainActivity : Activity() {
         val minimumSize = ToolSettings.minSize(tool)
         val maximumSize = ToolSettings.maxSize(tool)
         val sizeLabel = label(getString(R.string.button_size, ToolSettings.size(this, tool)))
-        card.addView(SeekBar(this).apply {
+        card.addView(settingsSeekBar().apply {
             max = maximumSize - minimumSize
             progress = ToolSettings.size(this@MainActivity, tool) - minimumSize
             contentDescription = getString(R.string.size_description, minimumSize, maximumSize)
@@ -319,11 +414,17 @@ class MainActivity : Activity() {
         if (OverlayService.shouldRun(this)) OverlayService.start(this)
     }
 
+    private fun deferOverlayStart() {
+        window.decorView.post {
+            if (overlayAllowed() && OverlayService.shouldRun(this) && !OverlayService.isRunning) {
+                OverlayService.start(this)
+            }
+        }
+    }
+
     private fun refreshControls() {
-        val prefs = getSharedPreferences(OverlayService.PREFS, MODE_PRIVATE)
-        val overlayReady = overlayAllowed()
-        val rotateReady = Settings.System.canWrite(this)
-        val macroAccess = MacroAccessibilityService.accessibilityEnabled(this)
+        if (!::playSwitch.isInitialized) return
+        val loaded = snapshot ?: return
         playSwitch.setOnCheckedChangeListener(null)
         rotateSwitch.setOnCheckedChangeListener(null)
         brightnessSwitch.setOnCheckedChangeListener(null)
@@ -334,26 +435,28 @@ class MainActivity : Activity() {
         speakSwitch.setOnCheckedChangeListener(null)
         masterSwitch.setOnCheckedChangeListener(null)
         edgeTreeSwitch.setOnCheckedChangeListener(null)
-        edgeTreeSwitch.isChecked = overlayReady && OverlayService.edgeTreeEnabled(this)
-        edgeTreeSwitch.isEnabled = overlayReady
-        masterSwitch.isChecked = overlayReady && OverlayService.masterEnabled(this)
-        masterSwitch.isEnabled = overlayReady
-        playSwitch.isChecked = overlayReady && prefs.getBoolean(OverlayService.KEY_PLAY_ENABLED, false)
-        rotateSwitch.isChecked = overlayReady && rotateReady && prefs.getBoolean(OverlayService.KEY_ROTATE_ENABLED, false)
-        playSwitch.isEnabled = overlayReady
-        rotateSwitch.isEnabled = overlayReady && rotateReady
-        brightnessSwitch.isChecked = overlayReady && rotateReady && prefs.getBoolean(OverlayService.KEY_BRIGHTNESS_ENABLED, false)
-        brightnessSwitch.isEnabled = overlayReady && rotateReady
-        tabsSwitch.isChecked = prefs.getBoolean(OverlayService.KEY_TABS_ENABLED, false)
-        tabsSwitch.isEnabled = overlayReady && TabControls.accessibilityEnabled(this)
-        photosSwitch.isChecked = prefs.getBoolean(OverlayService.KEY_PHOTOS_ENABLED, false)
-        photosSwitch.isEnabled = overlayReady && PhotosCropService.accessibilityEnabled(this)
-        macrosSwitch.isChecked = macroAccess && prefs.getBoolean(OverlayService.KEY_MACROS_ENABLED, false)
-        macrosSwitch.isEnabled = overlayReady && macroAccess
-        snippetsSwitch.isChecked = macroAccess && prefs.getBoolean(OverlayService.KEY_SNIPPETS_ENABLED, false)
-        snippetsSwitch.isEnabled = overlayReady && macroAccess
-        speakSwitch.isChecked = macroAccess && prefs.getBoolean(OverlayService.KEY_SPEAK_ENABLED, false)
-        speakSwitch.isEnabled = overlayReady && macroAccess
+        edgeTreeSwitch.isChecked = loaded.overlayReady && loaded.edgeTreeEnabled
+        edgeTreeSwitch.isEnabled = loaded.overlayReady
+        masterSwitch.isChecked = loaded.overlayReady && loaded.masterEnabled
+        masterSwitch.isEnabled = loaded.overlayReady
+        playSwitch.isChecked = loaded.overlayReady && loaded.enabled[OverlayService.WIDGET_PLAY] == true
+        rotateSwitch.isChecked = loaded.overlayReady && loaded.rotateReady &&
+            loaded.enabled[OverlayService.WIDGET_ROTATE] == true
+        playSwitch.isEnabled = loaded.overlayReady
+        rotateSwitch.isEnabled = loaded.overlayReady && loaded.rotateReady
+        brightnessSwitch.isChecked = loaded.overlayReady && loaded.rotateReady &&
+            loaded.enabled[OverlayService.WIDGET_BRIGHTNESS] == true
+        brightnessSwitch.isEnabled = loaded.overlayReady && loaded.rotateReady
+        tabsSwitch.isChecked = loaded.enabled[OverlayService.WIDGET_TABS] == true
+        tabsSwitch.isEnabled = loaded.overlayReady && loaded.tabsAccess
+        photosSwitch.isChecked = loaded.enabled[OverlayService.WIDGET_PHOTOS] == true
+        photosSwitch.isEnabled = loaded.overlayReady && loaded.photosAccess
+        macrosSwitch.isChecked = loaded.macroAccess && loaded.enabled[OverlayService.WIDGET_MACROS] == true
+        macrosSwitch.isEnabled = loaded.overlayReady && loaded.macroAccess
+        snippetsSwitch.isChecked = loaded.macroAccess && loaded.enabled[OverlayService.WIDGET_SNIPPETS] == true
+        snippetsSwitch.isEnabled = loaded.overlayReady && loaded.macroAccess
+        speakSwitch.isChecked = loaded.macroAccess && loaded.enabled[OverlayService.WIDGET_SPEAK] == true
+        speakSwitch.isEnabled = loaded.overlayReady && loaded.macroAccess
         playSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_PLAY, enabled) }
         rotateSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_ROTATE, enabled) }
         brightnessSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_BRIGHTNESS, enabled) }
@@ -364,16 +467,11 @@ class MainActivity : Activity() {
         speakSwitch.setOnCheckedChangeListener { _, enabled -> toggleWidget(OverlayService.WIDGET_SPEAK, enabled) }
         masterSwitch.setOnCheckedChangeListener { _, enabled -> toggleMaster(enabled) }
         edgeTreeSwitch.setOnCheckedChangeListener { _, enabled -> toggleEdgeTree(enabled) }
-        refreshSelectToSpeakButton()
+        paintSelectToSpeak(loaded.selectToSpeakActive)
     }
 
-    private fun addEdgeTreeCard(root: LinearLayout): Switch {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            setBackgroundColor(0xFF202B35.toInt())
-        }
+    private fun addEdgeTreeCard(root: LinearLayout, loaded: SettingsSnapshot): Switch {
+        val card = settingsCard()
         card.addView(TextView(this).apply {
             text = getString(R.string.edge_tree_title)
             textSize = 18f
@@ -387,18 +485,23 @@ class MainActivity : Activity() {
         })
         val toggle = Switch(this).apply { text = getString(R.string.widget_enabled) }
         card.addView(toggle)
+        addExpandableSettings(card) { details -> addEdgeTreeSettings(details, loaded) }
+        root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        return toggle
+    }
 
+    private fun addEdgeTreeSettings(card: LinearLayout, loaded: SettingsSnapshot) {
         val minH = ToolSettings.MIN_EDGE_HEIGHT
         val maxH = ToolSettings.MAX_EDGE_HEIGHT
         val heightLabel = TextView(this).apply {
-            text = getString(R.string.edge_tree_height, ToolSettings.edgeTreeHeight(this@MainActivity))
+            text = getString(R.string.edge_tree_height, loaded.edgeTreeHeight)
             setTextColor(0xFFB6C2CF.toInt())
             setPadding(0, dp(12), 0, dp(4))
         }
         card.addView(heightLabel)
-        card.addView(SeekBar(this).apply {
+        card.addView(settingsSeekBar().apply {
             max = maxH - minH
-            progress = ToolSettings.edgeTreeHeight(this@MainActivity) - minH
+            progress = loaded.edgeTreeHeight - minH
             contentDescription = getString(R.string.edge_tree_height_description, minH, maxH)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onStartTrackingTouch(bar: SeekBar?) = Unit
@@ -415,14 +518,14 @@ class MainActivity : Activity() {
         val minOpacity = ToolSettings.MIN_EDGE_OPACITY
         val maxOpacity = ToolSettings.MAX_EDGE_OPACITY
         val opacityLabel = TextView(this).apply {
-            text = getString(R.string.edge_tree_opacity, ToolSettings.edgeTreeOpacity(this@MainActivity))
+            text = getString(R.string.edge_tree_opacity, loaded.edgeTreeOpacity)
             setTextColor(0xFFB6C2CF.toInt())
             setPadding(0, dp(12), 0, dp(4))
         }
         card.addView(opacityLabel)
-        card.addView(SeekBar(this).apply {
+        card.addView(settingsSeekBar().apply {
             max = maxOpacity - minOpacity
-            progress = ToolSettings.edgeTreeOpacity(this@MainActivity) - minOpacity
+            progress = loaded.edgeTreeOpacity - minOpacity
             contentDescription = getString(R.string.edge_tree_opacity_description, minOpacity, maxOpacity)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onStartTrackingTouch(bar: SeekBar?) = Unit
@@ -449,16 +552,10 @@ class MainActivity : Activity() {
                 showToast(getString(R.string.edge_tree_position_reset), Toast.LENGTH_SHORT)
             }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-        return toggle
     }
 
-    private fun addAiModelCard(root: LinearLayout) {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            setBackgroundColor(0xFF202B35.toInt())
-        }
+    private fun addAiModelCard(root: LinearLayout, loaded: SettingsSnapshot) {
+        val card = settingsCard()
         card.addView(TextView(this).apply {
             text = getString(R.string.ai_default_title)
             textSize = 18f
@@ -472,26 +569,28 @@ class MainActivity : Activity() {
         })
         card.addView(Switch(this).apply {
             text = getString(R.string.ai_default_auto_apply)
-            isChecked = AiModelCatalogStore.autoApplyEnabled(this@MainActivity)
+            isChecked = loaded.aiAutoApply
             setOnCheckedChangeListener { _, on -> AiModelCatalogStore.setAutoApplyEnabled(this@MainActivity, on) }
         })
-        val families = listOf(
-            AiFamily.GEMINI to R.string.ai_family_gemini,
-            AiFamily.ANTIGRAVITY_APP to R.string.ai_family_agy_app,
-            AiFamily.ANTIGRAVITY_WEB to R.string.ai_family_agy_web,
-        )
-        for ((family, labelRes) in families) addAiFamilyRow(card, family, labelRes)
+        addExpandableSettings(card) { details ->
+            val families = listOf(
+                AiFamily.GEMINI to R.string.ai_family_gemini,
+                AiFamily.ANTIGRAVITY_APP to R.string.ai_family_agy_app,
+                AiFamily.ANTIGRAVITY_WEB to R.string.ai_family_agy_web,
+            )
+            for ((family, labelRes) in families) addAiFamilyRow(details, family, labelRes, loaded)
+        }
         root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     }
 
-    private fun addAiFamilyRow(card: LinearLayout, family: AiFamily, labelRes: Int) {
+    private fun addAiFamilyRow(card: LinearLayout, family: AiFamily, labelRes: Int, loaded: SettingsSnapshot) {
         card.addView(TextView(this).apply {
             text = getString(labelRes)
             setTextColor(0xFFB6C2CF.toInt())
             setPadding(0, dp(14), 0, dp(2))
         })
-        val catalog = AiModelCatalogStore.catalog(this, family)
-        val saved = AiModelCatalogStore.defaultTarget(this, family)
+        val catalog = loaded.aiCatalogs.getValue(family)
+        val saved = loaded.aiDefaults.getValue(family)
         val models = catalog.models.filter { !it.locked }.toMutableList()
         if (models.none { AiModelParsing.modelMatches(it.displayName, saved.model) }) {
             models.add(0, AiModelOption(saved.model, saved.model, supportsThinking = true))
@@ -550,16 +649,16 @@ class MainActivity : Activity() {
     private fun toggleEdgeTree(enabled: Boolean) {
         if (enabled && !overlayAllowed()) {
             Toast.makeText(this, R.string.overlay_permission_needed, Toast.LENGTH_SHORT).show()
-            refreshControls()
+            reloadAndRefresh()
             return
         }
         ToolSettings.prefs(this).edit().putBoolean(OverlayService.KEY_EDGE_TREE_ENABLED, enabled).apply()
         if (OverlayService.shouldRun(this)) OverlayService.start(this) else OverlayService.stop(this)
-        refreshControls()
+        reloadAndRefresh()
     }
 
-    private fun refreshSelectToSpeakButton() {
-        val active = SelectToSpeak.isActive(this)
+    private fun paintSelectToSpeak(active: Boolean) {
+        if (!::selectToSpeakButton.isInitialized) return
         selectToSpeakButton.text = getString(
             if (active) R.string.select_to_speak_button_on else R.string.select_to_speak_button_off
         )
@@ -568,6 +667,14 @@ class MainActivity : Activity() {
             cornerRadius = dp(10).toFloat()
             setColor(if (active) 0xFF0B8A7A.toInt() else 0xFF202B35.toInt())
             setStroke(dp(1), if (active) 0xFF6EDAE5.toInt() else 0xFF3A4B5C.toInt())
+        }
+    }
+
+    private fun refreshSelectToSpeakFromStore() {
+        scope.launch {
+            val active = withContext(Dispatchers.IO) { SelectToSpeak.isActive(this@MainActivity) }
+            snapshot = snapshot?.copy(selectToSpeakActive = active)
+            paintSelectToSpeak(active)
         }
     }
 
@@ -581,7 +688,10 @@ class MainActivity : Activity() {
             return
         }
         val active = SelectToSpeak.toggle(this)
-        refreshSelectToSpeakButton()
+        if (active != null) {
+            snapshot = snapshot?.copy(selectToSpeakActive = active)
+            paintSelectToSpeak(active)
+        }
         when (active) {
             true -> showToast(getString(R.string.select_to_speak_on), Toast.LENGTH_SHORT)
             false -> showToast(getString(R.string.select_to_speak_off), Toast.LENGTH_SHORT)
@@ -611,47 +721,55 @@ class MainActivity : Activity() {
     private fun toggleMaster(enabled: Boolean) {
         if (enabled && !overlayAllowed()) {
             Toast.makeText(this, R.string.overlay_permission_needed, Toast.LENGTH_SHORT).show()
-            refreshControls()
+            reloadAndRefresh()
             return
         }
         ToolSettings.prefs(this).edit().putBoolean(OverlayService.KEY_MASTER_ENABLED, enabled)
             .putBoolean(OverlayService.KEY_MASTER_SHOWN, enabled).apply()
         if (OverlayService.shouldRun(this)) OverlayService.start(this) else OverlayService.stop(this)
-        refreshControls()
+        reloadAndRefresh()
     }
 
     private fun toggleWidget(widget: String, enabled: Boolean) {
         val needsWriteAccess = widget in listOf(OverlayService.WIDGET_ROTATE, OverlayService.WIDGET_BRIGHTNESS) && !Settings.System.canWrite(this)
         if (enabled && !overlayAllowed()) {
             Toast.makeText(this, R.string.overlay_permission_needed, Toast.LENGTH_SHORT).show()
-            refreshControls()
+            reloadAndRefresh()
             return
         }
         if (enabled && needsWriteAccess) {
             Toast.makeText(this, R.string.rotation_permission_needed, Toast.LENGTH_SHORT).show()
-            refreshControls()
+            reloadAndRefresh()
             return
         }
         if (enabled && widget == OverlayService.WIDGET_TABS && !TabControls.accessibilityEnabled(this)) {
             Toast.makeText(this, R.string.tab_accessibility_needed, Toast.LENGTH_LONG).show()
-            refreshControls()
+            reloadAndRefresh()
             return
         }
         if (enabled && widget == OverlayService.WIDGET_PHOTOS && !PhotosCropService.accessibilityEnabled(this)) {
             Toast.makeText(this, R.string.photos_accessibility_needed, Toast.LENGTH_LONG).show()
-            refreshControls()
+            reloadAndRefresh()
             return
         }
         if (enabled && OverlayService.usesMacroAccess(widget) && !MacroAccessibilityService.accessibilityEnabled(this)) {
             Toast.makeText(this, R.string.macro_accessibility_needed, Toast.LENGTH_LONG).show()
-            refreshControls()
+            reloadAndRefresh()
             return
         }
         getSharedPreferences(OverlayService.PREFS, MODE_PRIVATE).edit()
             .putBoolean(OverlayService.enabledKey(widget), enabled)
             .apply()
         if (OverlayService.shouldRun(this)) OverlayService.start(this) else OverlayService.stop(this)
-        refreshControls()
+        reloadAndRefresh()
+    }
+
+    private fun reloadAndRefresh() {
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { SettingsSnapshot.load(this@MainActivity) }
+            snapshot = loaded
+            refreshControls()
+        }
     }
 
     private fun addSpeakSettings(card: LinearLayout, label: (String) -> TextView) {
@@ -709,6 +827,15 @@ class MainActivity : Activity() {
             }
         })
     }
+
+    private fun settingsCard() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        setBackgroundColor(0xFF202B35.toInt())
+    }
+
+    private fun settingsSeekBar() = SeekBar(ContextThemeWrapper(this, R.style.SettingsSeekBar))
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

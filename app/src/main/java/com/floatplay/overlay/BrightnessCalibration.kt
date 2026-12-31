@@ -7,7 +7,25 @@ import kotlin.math.roundToInt
 
 /** The HBM transition is the normal manual maximum, below sunlight-only output. */
 object BrightnessCalibration {
+    @Volatile private var cached: Int? = null
+
+    fun preload() {
+        maximumSetting()
+    }
+
+    fun isReady(): Boolean = cached != null
+
     fun maximumSetting(): Int {
+        cached?.let { return it }
+        synchronized(this) {
+            cached?.let { return it }
+            val value = readMaximumSetting()
+            cached = value
+            return value
+        }
+    }
+
+    private fun readMaximumSetting(): Int {
         // Android's default built-in display configuration. No hidden APIs or
         // model-specific brightness constants; unsupported layouts use the full range.
         for (root in listOf("/product", "/vendor", "/system")) {

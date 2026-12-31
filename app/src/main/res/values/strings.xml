@@ -95,6 +95,9 @@
     <string name="rotate_widget_title">Auto-rotate screen</string>
     <string name="rotate_widget_description">Toggle Android’s Auto-rotate screen setting.</string>
     <string name="widget_enabled">Enabled</string>
+    <string name="settings_show">Show settings</string>
+    <string name="settings_hide">Hide settings</string>
+    <string name="settings_loading">Loading settings…</string>
     <string name="overlay_permission_button">Allow display over other apps</string>
     <string name="rotation_permission_button">Allow changing system settings</string>
     <string name="overlay_permission_needed">Allow Float Tools to display over other apps to use floating buttons.</string>

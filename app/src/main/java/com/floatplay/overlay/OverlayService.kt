@@ -84,6 +84,8 @@ class OverlayService : Service() {
             mainHandler.postDelayed(this, 750)
         }
     }
+    private var warmed = false
+    private var pendingStart: Intent? = null
     private var dragging = false
     private var suppressClick = false
     private var downRawX = 0f
@@ -109,6 +111,16 @@ class OverlayService : Service() {
         rotationObserver = DisplayRotationObserver(this, windowManager, ::onDisplayMetricsChanged)
         rotationObserver.register()
         startInForeground()
+        Thread({
+            getSharedPreferences(PREFS, MODE_PRIVATE)
+            BrightnessCalibration.preload()
+            mainHandler.post {
+                warmed = true
+                val start = pendingStart
+                pendingStart = null
+                if (start != null || OverlayService.isRunning) syncTools()
+            }
+        }, "overlay-warmup").start()
         try {
             NotificationListenerService.requestRebind(MediaToggle.listenerComponent(this))
         } catch (error: RuntimeException) {
@@ -169,6 +181,10 @@ class OverlayService : Service() {
             mainHandler.removeCallbacks(resolveTaps)
             mainHandler.postDelayed(resolveTaps, ToolSettings.TAP_WINDOW_MS)
             return START_NOT_STICKY
+        }
+        if (!warmed) {
+            pendingStart = intent ?: Intent()
+            return START_STICKY
         }
         syncTools()
         return START_STICKY
