@@ -107,6 +107,35 @@ class PhotosCropService : AccessibilityService(), SharedPreferences.OnSharedPref
     }
 
     private fun cropActive(root: AccessibilityNodeInfo): Boolean {
+        if (cropActiveByLookup(root)) return true
+        return cropActiveByWalk(root)
+    }
+
+    /**
+     * Fast path: ask the framework for the known crop slider IDs and crop labels instead of
+     * visiting up to 800 nodes. A miss falls back to the full walk, so detection is unchanged.
+     */
+    private fun cropActiveByLookup(root: AccessibilityNodeInfo): Boolean {
+        for (id in PhotosCrop.rotationSliderViewIds) {
+            val hits = try { root.findAccessibilityNodeInfosByViewId(id) } catch (_: RuntimeException) { null }
+            if (hits?.any { it.isVisibleToUser } == true) return true
+        }
+        for (text in PhotosCrop.cropLookupTexts) {
+            val hits = try { root.findAccessibilityNodeInfosByText(text) } catch (_: RuntimeException) { null } ?: continue
+            val labels = ArrayList<String>()
+            var hasRange = false
+            for (node in hits) {
+                if (!node.isVisibleToUser) continue
+                node.text?.let { labels.add(it.toString()) }
+                node.contentDescription?.let { labels.add(it.toString()) }
+                if (node.rangeInfo != null) hasRange = true
+            }
+            if (labels.isNotEmpty() && PhotosCrop.cropSession(emptyList(), labels, hasRange)) return true
+        }
+        return false
+    }
+
+    private fun cropActiveByWalk(root: AccessibilityNodeInfo): Boolean {
         val sliderIds = ArrayList<String>()
         val labels = ArrayList<String>()
         var hasRange = false

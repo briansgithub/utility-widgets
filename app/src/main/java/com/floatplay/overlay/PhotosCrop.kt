@@ -3,6 +3,14 @@ package com.floatplay.overlay
 internal object PhotosCrop {
     const val PACKAGE = "com.google.android.apps.photos"
 
+    /** Fully qualified slider IDs, for a direct lookup before falling back to a tree walk. */
+    val rotationSliderViewIds: List<String> = listOf(
+        "photos_photoeditor_fragments_editor3_crop_slider",
+        "photos_photoeditor_fragments_editor3_largescreen_crop_straighten_slider",
+    ).map { "$PACKAGE:id/$it" }
+
+    /** Labels that mark the crop screen, for a direct text lookup before falling back to a tree walk. */
+    val cropLookupTexts = listOf("Straighten", "Crop", "Rotate", "Perspective")
     private val rotationSliders = setOf(
         "photos_photoeditor_fragments_editor3_crop_slider",
         "photos_photoeditor_fragments_editor3_largescreen_crop_straighten_slider",

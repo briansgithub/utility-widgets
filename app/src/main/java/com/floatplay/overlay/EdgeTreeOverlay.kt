@@ -37,6 +37,8 @@ internal class EdgeTreeOverlay(
     private val context: Context,
     private val manager: WindowManager,
     private val buildBranches: () -> List<EdgeBranchSpec>,
+    /** Full rebuild (may read the foreground window); run right after the tree is drawn from cached state. */
+    private val refreshBranches: () -> List<EdgeBranchSpec> = buildBranches,
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var handleHost: FrameLayout? = null
@@ -57,6 +59,8 @@ internal class EdgeTreeOverlay(
     private val col1Views = mutableListOf<View>()
     private val col2Views = mutableListOf<View>()
     private val col3Views = mutableListOf<View>()
+
+    private var refreshGeneration = 0
 
     private val accent get() = ToolSettings.edgeTreeColor(context)
     private val accentText get() = if (Color.luminance(accent) > 0.48f) 0xFF10151C.toInt() else Color.WHITE
@@ -361,6 +365,7 @@ internal class EdgeTreeOverlay(
             treeLayer = null
             return
         }
+        scheduleBranchRefresh()
         // Safety adjustment only if a split-screen / desktop window ever has a non-zero screen origin.
         layer.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
             override fun onLayoutChange(
@@ -477,10 +482,47 @@ internal class EdgeTreeOverlay(
         }
     }
 
+    /** Rebuilds the open tree from fresh state on the next main-loop turn, after the cached first frame. */
+    private fun scheduleBranchRefresh() {
+        val generation = ++refreshGeneration
+        handler.post {
+            if (generation != refreshGeneration) return@post
+            val layer = treeLayer ?: return@post
+            val oldLayout = activeLayout ?: return@post
+            currentBranches = refreshBranches()
+            // Sticky mode opens on the AI branch when it is available; the cached first frame may not know yet.
+            if (stickyMode && activeBranch == EdgeBranchId.HOVER_SPEAK) {
+                val aiBranch = currentBranches.firstOrNull { it.id == EdgeBranchId.AI_MODEL }
+                if (aiBranch?.children?.isNotEmpty() == true) {
+                    activeBranch = EdgeBranchId.AI_MODEL
+                    activeLeafIndex = aiBranch.children.indexOfFirst { it.active && it.children.isNotEmpty() }
+                }
+            }
+            val updatedLayout = EdgeTreeLayout(
+                rootX = oldLayout.rootX,
+                rootY = oldLayout.rootY,
+                side = oldLayout.side,
+                safe = oldLayout.safe,
+                branches = currentBranches,
+                metrics = oldLayout.metrics,
+            )
+            activeLayout = updatedLayout
+            populateColumn1(layer, updatedLayout)
+            activeBranch?.let { branchId ->
+                populateColumn2(layer, updatedLayout, branchId)
+                if (activeLeafIndex >= 0) {
+                    populateColumn3(layer, updatedLayout, branchId, activeLeafIndex)
+                } else {
+                    clearColumn3(layer)
+                }
+            }
+            layer.invalidate()
+        }
+    }
     private fun refreshStickyState() {
         val layer = treeLayer ?: return
         val oldLayout = activeLayout ?: return
-        currentBranches = buildBranches()
+        currentBranches = refreshBranches()
         val updatedLayout = EdgeTreeLayout(
             rootX = oldLayout.rootX,
             rootY = oldLayout.rootY,

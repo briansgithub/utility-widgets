@@ -40,6 +40,9 @@ object AiModelBridge {
     fun currentTreeSnapshot(context: Context): AiTreeSnapshot? =
         controllerRef?.get()?.currentTreeSnapshot()
 
+    fun cachedTreeSnapshot(): AiTreeSnapshot? =
+        controllerRef?.get()?.cachedTreeSnapshot()
+
     fun selectFromEdgeTree(context: Context, surface: AiSurface, target: AiSelectionTarget) {
         val controller = controllerRef?.get()
         if (controller == null) {
@@ -133,6 +136,11 @@ internal class AiModelController(
     private val autoApplyRunnable = Runnable { maybeRunAutoApply() }
     private val stepPollRunnable = Runnable { stepActiveRun() }
 
+    // Passive surface tracking is coalesced: bursts of accessibility events (scrolling, content
+    // updates) run one snapshot pass instead of copying the window tree for every event.
+    private val passiveEventRunnable = Runnable { handlePassiveAccessibilityUpdate() }
+    private var passiveEventFirstScheduledMs = 0L
+
     fun attach() {
         AiModelBridge.attach(this)
     }
@@ -145,6 +153,7 @@ internal class AiModelController(
         pickerOverlay = null
         handler.removeCallbacks(autoApplyRunnable)
         handler.removeCallbacks(stepPollRunnable)
+        handler.removeCallbacks(passiveEventRunnable)
     }
 
     fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -160,6 +169,19 @@ internal class AiModelController(
             return
         }
 
+        // Coalesce: run one passive pass shortly after the first event of a burst, and at least
+        // every PASSIVE_EVENT_MAX_WAIT_MS while events keep coming.
+        val nowMs = SystemClock.uptimeMillis()
+        if (!handler.hasCallbacks(passiveEventRunnable)) {
+            passiveEventFirstScheduledMs = nowMs
+            handler.postDelayed(passiveEventRunnable, PASSIVE_EVENT_COALESCE_MS)
+        } else if (nowMs - passiveEventFirstScheduledMs >= PASSIVE_EVENT_MAX_WAIT_MS) {
+            handler.removeCallbacks(passiveEventRunnable)
+            handler.post(passiveEventRunnable)
+        }
+    }
+
+    private fun handlePassiveAccessibilityUpdate() {
         val snapshot = captureSnapshot()
         if (snapshot == null) {
             // Only clear the session if a real non-AI app owns focus (ignore transient Bard trampoline / IME).
@@ -209,6 +231,22 @@ internal class AiModelController(
         }
     }
 
+    /**
+     * Last known AI snapshot without copying any window tree. Used to open the Edge tree immediately;
+     * the caller refreshes with [currentTreeSnapshot] right afterwards.
+     */
+    fun cachedTreeSnapshot(): AiTreeSnapshot? {
+        val surf = cachedSurface ?: return null
+        val topPkg = topActiveAppWindow()?.root?.packageName?.toString()?.takeIf { it.isNotEmpty() }
+        if (topPkg != null && topPkg != service.packageName && topPkg != cachedPackage) return null
+        if (topPkg != null && topPkg != service.packageName && !isCandidateAiPackage(topPkg)) return null
+        return AiTreeSnapshot(
+            surface = surf,
+            currentState = cachedState,
+            catalog = AiModelCatalogStore.catalog(service, surf.family),
+            defaultTarget = AiModelCatalogStore.defaultTarget(service, surf.family),
+        )
+    }
     fun detectCurrentSurface(): AiSurface? = currentTreeSnapshot()?.surface
 
     fun currentTreeSnapshot(): AiTreeSnapshot? {
@@ -1214,6 +1252,8 @@ internal class AiModelController(
         val focusedRoot = focused.root ?: return null
         val pkg = focusedRoot.packageName?.toString().orEmpty()
         if (pkg.isEmpty() || pkg == service.packageName) return null
+        // Non-AI apps can never be one of the supported surfaces: skip copying their tree.
+        if (!isCandidateAiPackage(pkg)) return null
 
         val mainNodes = flattenTree(focusedRoot, focused.id, isPopup = false)
         val focusedBounds = Rect().also(focused::getBoundsInScreen)
@@ -1360,6 +1400,8 @@ internal class AiModelController(
 
     companion object {
         private const val TAG = "AiModelController"
+        private const val PASSIVE_EVENT_COALESCE_MS = 200L
+        private const val PASSIVE_EVENT_MAX_WAIT_MS = 400L
         private const val MAX_NODES = 1_200
         private const val PHASE_TIMEOUT_MS = 2_800L
         private const val AUTO_APPLY_DEBOUNCE_MS = 220L

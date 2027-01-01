@@ -6,6 +6,6 @@
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="true"
     android:description="@string/macro_service_description"
-    android:notificationTimeout="0"
+    android:notificationTimeout="100"
     android:settingsActivity="com.floatplay.overlay.MainActivity"
     android:isAccessibilityTool="false" />

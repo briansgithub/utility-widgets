@@ -533,7 +533,7 @@ class OverlayService : Service() {
     }
 
     private fun showEdgeTree() {
-        val existing = edgeTreeOverlay ?: EdgeTreeOverlay(this, windowManager, ::buildEdgeTreeBranches).also {
+        val existing = edgeTreeOverlay ?: EdgeTreeOverlay(this, windowManager, ::buildEdgeTreeBranches, ::refreshEdgeTreeBranches).also {
             edgeTreeOverlay = it
         }
         existing.show()
@@ -544,7 +544,11 @@ class OverlayService : Service() {
         edgeTreeOverlay = null
     }
 
-    private fun buildEdgeTreeBranches(): List<EdgeBranchSpec> {
+    /** Full rebuild, including a fresh AI snapshot. Used for the asynchronous Edge tree refresh. */
+    private fun refreshEdgeTreeBranches(): List<EdgeBranchSpec> = buildEdgeTreeBranches(cachedAiOnly = false)
+
+    private fun buildEdgeTreeBranches(cachedAiOnly: Boolean = true): List<EdgeBranchSpec> {
+        edgeTreeCachedAiOnly = cachedAiOnly
         val prefs = ToolSettings.prefs(this)
         fun toolLeaf(tool: String): EdgeLeafSpec {
             val active = prefs.getBoolean(enabledKey(tool), false)
@@ -638,8 +642,12 @@ class OverlayService : Service() {
         )
     }
 
+    private var edgeTreeCachedAiOnly = true
+
     private fun buildAiModelBranch(): EdgeBranchSpec {
-        val snap = AiModelBridge.currentTreeSnapshot(this)
+        // Opening the tree uses the last known snapshot so the menu appears without copying the
+        // foreground window accessibility tree; the refresh pass fills in fresh AI state.
+        val snap = if (edgeTreeCachedAiOnly) AiModelBridge.cachedTreeSnapshot() else AiModelBridge.currentTreeSnapshot(this)
         if (snap == null) {
             return EdgeBranchSpec(
                 id = EdgeBranchId.AI_MODEL,
