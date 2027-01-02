@@ -30,6 +30,15 @@ class EdgeTreeModelTest {
             children = emptyList(),
         ),
         EdgeBranchSpec(
+            id = EdgeBranchId.UI_UX,
+            label = "UI/UX tools",
+            iconRes = 0,
+            activeCount = 1,
+            children = listOf("Browser tabs", "Photos crop", "Macros", "Snippets").map {
+                EdgeLeafSpec(it, it, 0, active = false) {}
+            },
+        ),
+        EdgeBranchSpec(
             id = EdgeBranchId.AI_MODEL,
             label = "AI Model",
             iconRes = 0,
@@ -39,11 +48,11 @@ class EdgeTreeModelTest {
             children = emptyList(),
         ),
         EdgeBranchSpec(
-            id = EdgeBranchId.UI_UX,
-            label = "UI/UX tools",
+            id = EdgeBranchId.SYSTEM,
+            label = "System tools",
             iconRes = 0,
-            activeCount = 1,
-            children = listOf("Browser tabs", "Photos crop", "Macros", "Snippets").map {
+            activeCount = 0,
+            children = listOf("Play / pause", "Auto-rotate", "Brightness").map {
                 EdgeLeafSpec(it, it, 0, active = false) {}
             },
         ),
@@ -58,15 +67,6 @@ class EdgeTreeModelTest {
                 "Select to Speak", "This item", "Same sender", "To end", "Popup / On-screen", "Auto-off",
             ).map { EdgeLeafSpec(it, it, 0, active = false) {} },
         ),
-        EdgeBranchSpec(
-            id = EdgeBranchId.SYSTEM,
-            label = "System tools",
-            iconRes = 0,
-            activeCount = 0,
-            children = listOf("Play / pause", "Auto-rotate", "Brightness").map {
-                EdgeLeafSpec(it, it, 0, active = false) {}
-            },
-        ),
     )
 
     @Test fun lowerLeftDefaultStaysInsideSafeBoundsWithZeroOverlap() {
@@ -74,7 +74,17 @@ class EdgeTreeModelTest {
         val layout = EdgeTreeLayout(0, rootY, EdgeSide.LEFT, safe, sampleBranches(), metrics)
 
         assertEquals(5, layout.col1Rects.size)
-        // Verify static vertical order: Top = JOURNAL, AI_MODEL, UI_UX, HOVER_SPEAK, Bottom = SYSTEM.
+        // Verify static vertical order: Top = JOURNAL, UI_UX, AI_MODEL, SYSTEM, Bottom = HOVER_SPEAK.
+        assertEquals(
+            listOf(
+                EdgeBranchId.JOURNAL,
+                EdgeBranchId.UI_UX,
+                EdgeBranchId.AI_MODEL,
+                EdgeBranchId.SYSTEM,
+                EdgeBranchId.HOVER_SPEAK,
+            ),
+            layout.branches.map { it.id },
+        )
         assertTrue(layout.col1Rects[0].bottom < layout.col1Rects[1].top)
         assertTrue(layout.col1Rects[1].bottom < layout.col1Rects[2].top)
         assertTrue(layout.col1Rects[2].bottom < layout.col1Rects[3].top)

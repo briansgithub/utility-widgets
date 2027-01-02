@@ -16,10 +16,10 @@ enum class EdgeSide(val prefValue: String) {
 /** Static top-to-bottom Level-1 branches of the horizontal edge tree. */
 enum class EdgeBranchId {
     JOURNAL,
-    AI_MODEL,
     UI_UX,
-    HOVER_SPEAK,
+    AI_MODEL,
     SYSTEM,
+    HOVER_SPEAK,
 }
 
 /** Pure-Kotlin rectangle for JVM-testable overlay geometry. */
@@ -129,7 +129,7 @@ sealed class EdgeHit {
  * Pure geometry and corridor hit-testing solver for the 2-level horizontal edge tree.
  *
  * Level 1 is always statically ordered top-to-bottom: [EdgeBranchId.JOURNAL],
- * [EdgeBranchId.UI_UX], [EdgeBranchId.HOVER_SPEAK], [EdgeBranchId.SYSTEM].
+ * [EdgeBranchId.UI_UX], [EdgeBranchId.AI_MODEL], [EdgeBranchId.SYSTEM], [EdgeBranchId.HOVER_SPEAK].
  */
 class EdgeTreeLayout(
     val rootX: Int,

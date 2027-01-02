@@ -579,8 +579,6 @@ class OverlayService : Service() {
                 directAction = ::launchQuickJournal,
                 children = emptyList(),
             ),
-            // Sibling node with UI/UX tools: Gemini / AI Model switcher (models in Col 2, thinking levels in Col 3)
-            buildAiModelBranch(),
             // UI/UX improvement tools
             EdgeBranchSpec(
                 id = EdgeBranchId.UI_UX,
@@ -589,7 +587,17 @@ class OverlayService : Service() {
                 activeCount = uiUxTools.count { prefs.getBoolean(enabledKey(it), false) },
                 children = uiUxTools.map(::toolLeaf),
             ),
-            // Middle static node: bespoke Hover speak floating widget + its 3 speak-aloud modes
+            // Gemini / AI Model switcher (models in Col 2, thinking levels in Col 3)
+            buildAiModelBranch(),
+            // System tools
+            EdgeBranchSpec(
+                id = EdgeBranchId.SYSTEM,
+                label = getString(R.string.edge_branch_system),
+                iconRes = R.drawable.ic_system_tools,
+                activeCount = systemTools.count { prefs.getBoolean(enabledKey(it), false) },
+                children = systemTools.map(::toolLeaf),
+            ),
+            // Bottom static node: bespoke Hover speak floating widget + its 3 speak-aloud modes
             EdgeBranchSpec(
                 id = EdgeBranchId.HOVER_SPEAK,
                 label = getString(R.string.edge_branch_speak),
@@ -630,14 +638,6 @@ class OverlayService : Service() {
                         selectSpeakModeFromEdge(SpeakMode.TO_END, R.string.speak_mode_end)
                     },
                 ),
-            ),
-            // Bottom static node: System tools
-            EdgeBranchSpec(
-                id = EdgeBranchId.SYSTEM,
-                label = getString(R.string.edge_branch_system),
-                iconRes = R.drawable.ic_system_tools,
-                activeCount = systemTools.count { prefs.getBoolean(enabledKey(it), false) },
-                children = systemTools.map(::toolLeaf),
             ),
         )
     }
