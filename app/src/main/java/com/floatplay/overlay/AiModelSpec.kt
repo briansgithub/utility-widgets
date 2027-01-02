@@ -105,6 +105,33 @@ object AiModelParsing {
         return canonicalModel(a) == canonicalModel(b)
     }
 
+    /**
+     * Reorders model options for the Edge Tree Gemini branch so Neon sits in the center,
+     * with Helium directly above Neon, Hydrogen directly above Helium, and Carbon directly below Neon.
+     * Remaining models are balanced above and below to keep Neon centered.
+     */
+    fun orderForEdgeTree(models: List<AiModelOption>): List<AiModelOption> {
+        val neon = models.firstOrNull { modelMatches(it.displayName, "Neon") } ?: return models
+        val hydrogen = models.firstOrNull { modelMatches(it.displayName, "Hydrogen") }
+        val helium = models.firstOrNull { modelMatches(it.displayName, "Helium") }
+        val carbon = models.firstOrNull { modelMatches(it.displayName, "Carbon") }
+
+        val coreSet = setOfNotNull(hydrogen, helium, neon, carbon)
+        val coreAbove = listOfNotNull(hydrogen, helium)
+        val coreBelow = listOfNotNull(carbon)
+        val others = models.filter { it !in coreSet }
+
+        val targetNeonIndex = models.size / 2
+        val othersAboveCount = (targetNeonIndex - coreAbove.size).coerceIn(0, others.size)
+        return buildList(models.size) {
+            addAll(others.subList(0, othersAboveCount))
+            addAll(coreAbove)
+            add(neon)
+            addAll(coreBelow)
+            addAll(others.subList(othersAboveCount, others.size))
+        }
+    }
+
     fun parseGeminiHeader(raw: String?): AiCurrentState? {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null

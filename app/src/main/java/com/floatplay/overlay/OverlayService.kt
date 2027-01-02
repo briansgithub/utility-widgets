@@ -662,7 +662,7 @@ class OverlayService : Service() {
                 children = emptyList(),
             )
         }
-        val availableModels = snap.catalog.models.filter { !it.locked }
+        val availableModels = AiModelParsing.orderForEdgeTree(snap.catalog.models.filter { !it.locked })
         val modelLeaves = availableModels.map { modelOpt ->
             val levels = if (modelOpt.supportsThinking) {
                 modelOpt.thinkingLevels.ifEmpty { snap.catalog.thinkingLevels }

@@ -193,4 +193,45 @@ class AiModelCatalogTest {
         val restored = AiModelParsing.deserializeCatalog(json)
         assertEquals(original, restored)
     }
+
+    @Test fun ordersEdgeTreeModelsWithNeonCenteredAndHydrogenHeliumNeonCarbonStack() {
+        // Antigravity Web (8 models): Neon centered, Hydrogen -> Helium -> Neon -> Carbon
+        val agyWeb = AiModelParsing.orderForEdgeTree(AiModelParsing.fallbackCatalog(AiFamily.ANTIGRAVITY_WEB).models)
+            .map { it.displayName }
+        assertEquals(
+            listOf(
+                "Orchestrator (Neon)",
+                "Orchestrator (Carbon)",
+                "Gemini Hydrogen",
+                "Gemini Helium",
+                "Gemini Neon",
+                "Gemini Carbon",
+                "Claude Opus 5.5",
+                "Claude Sonnet 5.5",
+            ),
+            agyWeb,
+        )
+
+        // Antigravity App (7 models): Neon at exact center index 3
+        val agyApp = AiModelParsing.orderForEdgeTree(AiModelParsing.fallbackCatalog(AiFamily.ANTIGRAVITY_APP).models)
+            .map { it.displayName }
+        assertEquals(
+            listOf(
+                "Orchestrator",
+                "Gemini Hydrogen",
+                "Gemini Helium",
+                "Gemini Neon",
+                "Gemini Carbon",
+                "Claude Opus 5.5",
+                "Claude Sonnet 5.5",
+            ),
+            agyApp,
+        )
+        assertEquals("Gemini Neon", agyApp[agyApp.size / 2])
+
+        // Gemini (4 models): Helium above Neon, Carbon below Neon
+        val gemini = AiModelParsing.orderForEdgeTree(AiModelParsing.fallbackCatalog(AiFamily.GEMINI).models)
+            .map { it.displayName }
+        assertEquals(listOf("Auto", "Helium", "Neon", "Carbon"), gemini)
+    }
 }
